@@ -1,0 +1,6 @@
+node_modules/
+dist/
+dist-demo/
+test/out.txt
+.DS_Store
+test/out*.txt
