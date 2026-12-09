@@ -1,6 +1,6 @@
 // Schoonmaakspel — meldingen via web push.
 // GET  → { publicKey }            (de app heeft die nodig om meldingen aan te zetten)
-// POST → { type, id }             type: completion | proposal | decision | test
+// POST → { type, id }             type: completion | undo | proposal | decision | test
 // De VAPID-sleutels maakt deze functie zelf aan en bewaart ze in app_secrets.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -67,6 +67,24 @@ function describe(kind: string, payload: Record<string, unknown>, taskName?: str
   return `${taskName ?? "Taak"}: ${parts.join(", ") || "aangepast"}`;
 }
 
+// "Sam 42 – Isabel 37": de stand van deze maand.
+async function scoreLine(householdId: string, members: { user_id: string; display_name: string }[]) {
+  const { data: h } = await admin.from("households").select("timezone").eq("id", householdId).single();
+  const tz = h?.timezone ?? "Europe/Amsterdam";
+  const now = new Date();
+  const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit" });
+  const ym = fmt.format(now);
+  const { data: recent } = await admin.from("completions").select("user_id, partner_id, points, done_at")
+    .eq("household_id", householdId).gte("done_at", new Date(now.getTime() - 32 * 86400000).toISOString());
+  const score: Record<string, number> = {};
+  for (const r of recent ?? []) {
+    if (fmt.format(new Date(r.done_at)) !== ym) continue;
+    score[r.user_id] = (score[r.user_id] ?? 0) + r.points;
+    if (r.partner_id) score[r.partner_id] = (score[r.partner_id] ?? 0) + r.points;
+  }
+  return members.map((m) => `${m.display_name} ${score[m.user_id] ?? 0}`).join(" – ");
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
 
@@ -92,21 +110,7 @@ Deno.serve(async (req) => {
   if (type === "completion") {
     const { data: c } = await admin.from("completions").select("*, tasks(name, unit_label)").eq("id", id).single();
     if (!c || c.household_id !== me.household_id || c.user_id !== actorId) return json({ error: "Onbekend" }, 404);
-    // Stand deze maand
-    const { data: h } = await admin.from("households").select("timezone").eq("id", me.household_id).single();
-    const tz = h?.timezone ?? "Europe/Amsterdam";
-    const now = new Date();
-    const ym = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit" }).format(now);
-    const { data: recent } = await admin.from("completions").select("user_id, partner_id, points, done_at")
-      .eq("household_id", me.household_id).gte("done_at", new Date(now.getTime() - 32 * 86400000).toISOString());
-    const score: Record<string, number> = {};
-    for (const r of recent ?? []) {
-      const rym = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit" }).format(new Date(r.done_at));
-      if (rym !== ym) continue;
-      score[r.user_id] = (score[r.user_id] ?? 0) + r.points;
-      if (r.partner_id) score[r.partner_id] = (score[r.partner_id] ?? 0) + r.points;
-    }
-    const line = (members ?? []).map((m) => `${m.display_name} ${score[m.user_id] ?? 0}`).join(" – ");
+    const line = await scoreLine(me.household_id, members ?? []);
     const extra = c.quantity > 1 ? ` · ${c.quantity} ${c.tasks?.unit_label ?? ""}en` : "";
     if (c.partner_id) {
       title = `Samen +${c.points} elk`;
@@ -128,6 +132,13 @@ Deno.serve(async (req) => {
       body = what;
       recipients = [p.proposed_by];
     }
+  } else if (type === "undo") {
+    const { data: u } = await admin.from("undos").select("*").eq("id", id).single();
+    if (!u || u.household_id !== me.household_id || u.undone_by !== actorId) return json({ error: "Onbekend" }, 404);
+    const line = await scoreLine(me.household_id, members ?? []);
+    const qty = u.quantity > 1 ? ` (${u.quantity}×)` : "";
+    title = `${nameOf(actorId)} maakte ${u.task_name} ongedaan`;
+    body = `−${u.points}${u.partner_id ? " elk" : ""}${qty}\n${line}`;
   } else if (type === "test") {
     title = "Meldingen staan aan";
     body = "Je hoort het als de ander iets afvinkt.";

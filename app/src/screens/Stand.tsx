@@ -1,9 +1,10 @@
-import { type Ctx, errMsg, memberOf, nameOf } from '../ctx';
+import { type Ctx, canUndo, memberOf, nameOf, undoCompletion } from '../ctx';
 import { clock, monthKey, monthName } from '../format';
 import { ScoreHeader } from './Board';
+import { UndoButton } from './UndoButton';
 
 export function Stand({ ctx }: { ctx: Ctx }) {
-  const { snap, me, api } = ctx;
+  const { snap, me } = ctx;
   const cur = monthKey();
   const seasonStart = snap.household.locked_at ? monthKey(new Date(snap.household.locked_at)) : null;
 
@@ -63,7 +64,7 @@ export function Stand({ ctx }: { ctx: Ctx }) {
         <div class="card">
           {snap.feed.length === 0 && <div class="pad muted">Nog niets afgevinkt.</div>}
           {snap.feed.slice(0, 25).map((c) => {
-            const canUndo = c.user_id === me && Date.now() - +new Date(c.done_at) < 600000;
+            const undoable = canUndo(c, me);
             return (
               <div key={c.id} class="row" style={{ padding: '11px 14px', gap: 12 }}>
                 <span style={{ display: 'flex', flexDirection: 'column', gap: 3, flexShrink: 0 }} aria-hidden="true">
@@ -74,12 +75,7 @@ export function Stand({ ctx }: { ctx: Ctx }) {
                   <span style={{ fontSize: 15, fontWeight: 600 }}>{c.task_name}{c.quantity > 1 ? ` · ${c.quantity} ${c.unit_label === 'mand' ? 'manden' : c.unit_label ?? ''}` : ''}</span>
                   <span class="meta">{nameOf(snap, c.user_id)}{c.partner_id ? ` & ${nameOf(snap, c.partner_id)}` : ''} · {clock(c.done_at)}</span>
                 </div>
-                {canUndo && (
-                  <button class="btn text" style={{ width: 'auto', minHeight: 36, fontSize: 13, padding: '0 6px' }}
-                    onClick={async () => { try { await api.undo(c.id); ctx.toast({ text: 'Ongedaan gemaakt' }); } catch (e) { ctx.toast({ text: errMsg(e), error: true }); } await ctx.reload(); }}>
-                    Ongedaan
-                  </button>
-                )}
+                {undoable && <UndoButton onUndo={() => undoCompletion(ctx, c)} />}
                 <span class="num" style={{ fontSize: 22, textAlign: 'right' }}>+{c.points}{c.partner_id && <span style={{ display: 'block', fontSize: 12, fontWeight: 600, fontStretch: '100%', color: 'var(--muted)' }}>elk</span>}</span>
               </div>
             );

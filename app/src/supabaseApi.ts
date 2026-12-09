@@ -103,7 +103,10 @@ export class SupabaseApi implements Api {
     return { ...c, task_name: '', unit_label: null };
   }
 
-  async undo(id: string) { await this.rpc('undo_completion', { p_completion_id: id }); }
+  async undo(id: string) {
+    const undoId = await this.rpc<string>('undo_completion', { p_completion_id: id });
+    if (undoId) this.notify('undo', undoId);
+  }
 
   async propose(kind: ProposalKind, taskId: string | null, payload: Record<string, unknown>, reason?: string) {
     const p = await this.rpc<Proposal>('propose_change', { p_kind: kind, p_task_id: taskId, p_payload: payload, p_reason: reason ?? null });
@@ -128,6 +131,7 @@ export class SupabaseApi implements Api {
     const ch = this.sb.channel(`hh-${hh}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'completions', filter: `household_id=eq.${hh}` }, fire)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'proposals', filter: `household_id=eq.${hh}` }, fire)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'undos', filter: `household_id=eq.${hh}` }, fire)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks', filter: `household_id=eq.${hh}` }, fire)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'members', filter: `household_id=eq.${hh}` }, fire)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'households', filter: `id=eq.${hh}` }, fire)

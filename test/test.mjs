@@ -21,6 +21,7 @@ await db.exec(`
   insert into auth.users values ('${SAM}'), ('${ISA}'), ('${EVE}');
 `);
 await db.exec(fs.readFileSync(new URL('../supabase/migrations/0001_schoonmaakspel.sql', import.meta.url), 'utf8'));
+await db.exec(fs.readFileSync(new URL('../supabase/migrations/0002_ongedaan_maken.sql', import.meta.url), 'utf8'));
 // Geen extra rechten: de migratie geeft zelf de juiste rechten (zoals in een nieuw Supabase-project).
 await db.exec(`revoke all on all functions in schema public from public;
   grant execute on function public.my_household(), public.is_locked(uuid), public.board(), public.standings(),
@@ -113,8 +114,13 @@ ok(v2.quantity === 10 && v2.points === 40, 'geen max op manden: 10 manden = 40')
 console.log('Ongedaan maken');
 ok(!!(await asErr(SAM, 'select undo_completion($1)', [v2.id])), 'Sam kan Isabels afvinking niet ongedaan maken');
 ok(!!(await asErr(SAM, 'select undo_completion($1)', [d1.id])), 'opgehangen was kan niet ongedaan');
-await as(ISA, 'select undo_completion($1)', [v2.id]);
+ok(!!(await asErr(EVE, 'select undo_completion($1)', [v2.id])), 'buitenstaander kan niets ongedaan maken');
+const [{ undo_completion: u1 }] = await as(ISA, 'select undo_completion($1)', [v2.id]);
 ok((await su('select count(*)::int n from completions where id = $1', [v2.id]))[0].n === 0, 'Isabel maakt eigen afvinking ongedaan');
+const [log1] = await as(SAM, 'select * from undos where id = $1', [u1]);
+ok(log1 && log1.task_name === 'Opvouwen & opruimen' && log1.points === 40 && log1.quantity === 10 && log1.undone_by === ISA && log1.done_by === ISA, 'logboek: wat, hoeveel en door wie');
+ok((await as(EVE, 'select * from undos')).length === 0, 'Eve ziet het logboek van een ander huishouden niet');
+ok(!!(await asErr(ISA, 'select undo_completion($1)', [v2.id])), 'twee keer ongedaan maken kan niet');
 ok(!!(await asErr(ISA, `insert into completions (household_id, task_id, user_id, points) values ($1, $2, $3, 999)`, [h.id, vouw, ISA])), 'zelf punten invoegen kan niet (RLS)');
 
 console.log('Samen');
@@ -129,9 +135,33 @@ ok((await board(ISA))['Keuken grondig'].status === 'locked', 'samen gedaan telt 
 ok(!!(await asErr(EVE, 'select * from complete_task($1, 1, true)', [(await as(EVE, 'select * from board()'))[0].id])), 'samen kan niet zonder tweede lid');
 const [s2] = await as(ISA, 'select * from complete_task($1, 3, true)', [vouw]);
 ok(s2.points === 6 && s2.partner_id === SAM, `3 manden samen: 12 gedeeld = ${s2.points} elk`);
-ok(!!(await asErr(ISA, 'select undo_completion($1)', [s1.id])), 'alleen wie afvinkte kan samen ongedaan maken');
-await as(SAM, 'select undo_completion($1)', [s1.id]);
-ok((await su('select count(*)::int n from completions where id = $1', [s1.id]))[0].n === 0, 'Sam maakt samen-afvinking ongedaan');
+const [{ undo_completion: u2 }] = await as(ISA, 'select undo_completion($1)', [s1.id]);
+ok((await su('select count(*)::int n from completions where id = $1', [s1.id]))[0].n === 0, 'Isabel (samen-partner) kan samen-afvinking ongedaan maken');
+const [log2] = await as(SAM, 'select * from undos where id = $1', [u2]);
+ok(log2.done_by === SAM && log2.partner_id === ISA && log2.undone_by === ISA, 'logboek: Sam deed het samen met Isabel, Isabel maakte ongedaan');
+ok((await board(SAM))['Keuken grondig'].status !== 'locked', 'keuken weer open na ongedaan maken');
+
+console.log('Ongedaan maken: hele maand');
+const monthStart = "date_trunc('month', now() at time zone 'Europe/Amsterdam') at time zone 'Europe/Amsterdam'";
+const koel = b['Koelkast uitmesten'].id;
+const [k1] = await as(SAM, 'select * from complete_task($1)', [koel]);
+await su(`update completions set done_at = greatest(now() - interval '3 hours', ${monthStart} + interval '1 minute') where id = $1`, [k1.id]);
+ok((await board(SAM))['Koelkast uitmesten'].status === 'locked', 'koelkast op slot na afvinken');
+await as(SAM, 'select undo_completion($1)', [k1.id]);
+const kAfter = (await board(SAM))['Koelkast uitmesten'];
+ok(kAfter.status === 'available' && kAfter.last_done_at === null && kAfter.points === 10, 'uren later ongedaan: koelkast weer open, 10 punten');
+const magn = b['Magnetron schoonmaken'].id;
+const [oud] = await su(`insert into completions (household_id, task_id, user_id, points, done_at) values ($1, $2, $3, 3, ${monthStart} - interval '1 minute') returning id`, [h.id, magn, SAM]);
+const oudErr = await asErr(SAM, 'select undo_completion($1)', [oud.id]);
+ok(!!oudErr && /afgesloten/.test(oudErr), 'vorige maand ligt vast');
+const [d9] = await as(SAM, 'select * from complete_task($1)', [draai]);
+const [o9] = await as(ISA, 'select * from complete_task($1)', [hang]);
+ok(o9.consumes_completion_id === d9.id, 'nieuwe was gedraaid en opgehangen');
+ok(/ophangen/.test(await asErr(SAM, 'select undo_completion($1)', [d9.id])), 'draaien kan niet terug zolang hij is opgehangen');
+await as(ISA, 'select undo_completion($1)', [o9.id]);
+ok((await board(SAM))['Was ophangen'].status === 'available', 'ophangen ongedaan: was hangt weer klaar');
+await as(SAM, 'select undo_completion($1)', [d9.id]);
+ok((await su('select count(*)::int n from completions where id = $1', [d9.id]))[0].n === 0, 'daarna kan draaien ook terug');
 
 console.log('Stand');
 const st = await as(SAM, 'select * from standings()');

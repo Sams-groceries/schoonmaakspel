@@ -1,4 +1,4 @@
-import type { Api, BoardTask, Member, Snapshot } from './types';
+import type { Api, BoardTask, Completion, Member, Snapshot } from './types';
 import { monthKey } from './format';
 
 export interface Ctx {
@@ -32,3 +32,17 @@ export function monthScores(snap: Snapshot, key = monthKey()) {
 export const isOpen = (t: BoardTask) => t.status === 'available' || t.status === 'overdue' || t.status === 'peak';
 
 export const errMsg = (e: unknown) => (e as Error)?.message ?? String(e);
+
+// Ongedaan maken: eigen afvinkingen (ook samen) van de lopende maand.
+export const canUndo = (c: Pick<Completion, 'user_id' | 'partner_id' | 'done_at'>, me: string) =>
+  (c.user_id === me || c.partner_id === me) && monthKey(new Date(c.done_at)) === monthKey();
+
+export async function undoCompletion(ctx: Ctx, c: Pick<Completion, 'id'> & { task_name?: string }) {
+  try {
+    await ctx.api.undo(c.id);
+    ctx.toast({ text: c.task_name ? `${c.task_name} ongedaan gemaakt` : 'Ongedaan gemaakt' });
+  } catch (e) {
+    ctx.toast({ text: errMsg(e), error: true });
+  }
+  await ctx.reload();
+}

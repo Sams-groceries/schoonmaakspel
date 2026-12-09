@@ -1,8 +1,9 @@
 import { useState } from 'preact/hooks';
 import type { BoardTask } from '../types';
-import { type Ctx, errMsg, nameOf, otherOf } from '../ctx';
+import { type Ctx, canUndo, errMsg, nameOf, otherOf, undoCompletion } from '../ctx';
 import { ago, nlNum, until } from '../format';
 import { IconCheck } from '../icons';
+import { UndoButton } from './UndoButton';
 
 export function Sheet({ onClose, children, label }: { onClose: () => void; children: preact.ComponentChildren; label: string }) {
   return (
@@ -28,6 +29,9 @@ export function TaskSheet({ ctx, task, onClose }: { ctx: Ctx; task: BoardTask; o
   const full = task.points * (perUnit ? qty : 1);
   const total = together ? Math.ceil(full / 2) : full;
   const req = task.requires_task_id ? snap.board.find((t) => t.id === task.requires_task_id) : undefined;
+  // Jouw laatste afvinking van deze taak, als die nog terug kan.
+  const last = snap.feed.find((c) => c.task_id === task.id);
+  const lastUndo = last && canUndo(last, ctx.me) ? last : undefined;
 
   let meta = task.last_done_at ? `Laatst door ${nameOf(snap, task.last_user)}, ${ago(task.last_done_at)}` : 'Nog nooit gedaan';
   if (task.kind === 'interval' && task.peak_days) meta += ` · piek na ${task.peak_days} ${task.peak_days === 1 ? 'dag' : 'dagen'}`;
@@ -58,7 +62,7 @@ export function TaskSheet({ ctx, task, onClose }: { ctx: Ctx; task: BoardTask; o
       ctx.toast({
         points: c.points,
         text: (perUnit && qty > 1 ? `${task.name} · ${qty} ${task.unit_label ?? 'keer'}${task.unit_label === 'mand' ? 'en' : ''}` : task.name) + (together ? ' · samen' : ''),
-        action: { label: 'Ongedaan maken', run: async () => { try { await api.undo(c.id); ctx.toast({ text: 'Ongedaan gemaakt' }); } catch (e) { ctx.toast({ text: errMsg(e), error: true }); } await ctx.reload(); } },
+        action: { label: 'Ongedaan maken', run: () => undoCompletion(ctx, { id: c.id, task_name: task.name }) },
       });
       await ctx.reload();
     } catch (e) {
@@ -114,6 +118,12 @@ export function TaskSheet({ ctx, task, onClose }: { ctx: Ctx; task: BoardTask; o
           {!blocked && <IconCheck />}
           {blocked || (busy ? 'Even…' : `Gedaan · +${total}${together ? ' elk' : ''}`)}
         </button>
+        {lastUndo && (
+          <UndoButton block
+            label={`Laatste keer ongedaan maken · −${lastUndo.points}${lastUndo.partner_id ? ' elk' : ''}`}
+            confirm="Tik nog eens om ongedaan te maken"
+            onUndo={async () => { await undoCompletion(ctx, { id: lastUndo.id, task_name: task.name }); onClose(); }} />
+        )}
         <button class="btn text" onClick={onClose}>Sluiten</button>
       </div>
     </Sheet>

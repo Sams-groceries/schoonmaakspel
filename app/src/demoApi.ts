@@ -131,9 +131,13 @@ export class DemoApi implements Api {
   }
 
   async undo(id: string) {
-    if (this.completions.some((c) => c.consumes === id)) throw new Error('Deze was is al opgehangen, dus ongedaan maken kan niet meer');
-    const i = this.completions.findIndex((c) => c.id === id && c.user_id === this.me && Date.now() - +new Date(c.done_at) < 600000);
-    if (i < 0) throw new Error('Alleen je eigen afvinking binnen 10 minuten');
+    const i = this.completions.findIndex((c) => c.id === id);
+    if (i < 0) throw new Error('Deze afvinking bestaat niet meer');
+    const c = this.completions[i];
+    if (c.user_id !== this.me && c.partner_id !== this.me) throw new Error('Je kunt alleen je eigen afvinkingen ongedaan maken');
+    const d = new Date(c.done_at), n = new Date();
+    if (d.getFullYear() !== n.getFullYear() || d.getMonth() !== n.getMonth()) throw new Error('Die maand is al afgesloten');
+    if (this.completions.some((x) => x.consumes === id)) throw new Error('Deze was is al opgehangen. Maak eerst het ophangen ongedaan');
     this.completions.splice(i, 1);
     this.emit();
   }

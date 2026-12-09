@@ -4,6 +4,7 @@ Sam vs Isabel: taken afvinken, punten scoren, maandelijks een winnaar.
 
 - `app/` — de web-app (Preact + Vite), installeerbaar op het beginscherm, met meldingen.
 - `supabase/migrations/0001_schoonmaakspel.sql` — database, puntenberekening en beveiliging.
+- `supabase/migrations/0002_ongedaan_maken.sql` — ongedaan maken binnen de lopende maand, met logboek.
 - `supabase/functions/notify/` — stuurt meldingen naar de ander (web push).
 - `supabase/functions/widget/` — stand voor een widget op het beginscherm (Scriptable / KWGT).
 - `test/` — tests van de database (`cd test && npm install && node test.mjs`).
@@ -11,7 +12,7 @@ Sam vs Isabel: taken afvinken, punten scoren, maandelijks een winnaar.
 ## Inrichten
 
 1. **Supabase**: nieuw project (regio Frankfurt).
-   - SQL Editor → New query → plak `0001_schoonmaakspel.sql` → Run.
+   - SQL Editor → New query → plak `0001_schoonmaakspel.sql` → Run. Daarna hetzelfde met `0002_ongedaan_maken.sql`.
    - Edge Functions → Deploy a new function → Via Editor → naam `notify` → plak `supabase/functions/notify/index.ts` → Deploy.
    - Idem met naam `widget` en `supabase/functions/widget/index.ts`; zet daarna bij `widget` **Verify JWT** uit.
    - Authentication → Sign In / Providers → Email: zet **Confirm email** uit.
