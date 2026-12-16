@@ -3,6 +3,8 @@
 // op je beginscherm (klein of middel). Kies bij "Script" dit script.
 const DATA_URL = "__URL__";
 const APP_URL = "__APP__";
+// Zet op true voor de extra regel "Badkamer +20 en je staat voor".
+const TOON_TIP = false;
 
 const C = {
   paper: new Color("#F4EFE7"), ink: new Color("#1F1C19"), muted: new Color("#6B645C"),
@@ -65,7 +67,7 @@ async function build() {
   const m = head.addText(d.maand.charAt(0).toUpperCase() + d.maand.slice(1));
   m.font = Font.boldSystemFont(12); m.textColor = C.ink;
   head.addSpacer();
-  const dl = head.addText(d.dagen === 0 ? "laatste dag" : `nog ${d.dagen} d`);
+  const dl = head.addText(d.dagen === 0 ? "laatste dag" : `nog ${d.dagen} ${family === "small" ? "d" : "dagen"}`);
   dl.font = Font.systemFont(11); dl.textColor = C.muted;
 
   w.addSpacer(family === "small" ? 6 : 8);
@@ -86,7 +88,7 @@ async function build() {
     d.a ? new Color(d.a.kleur) : C.faint, d.b ? new Color(d.b.kleur) : C.faint));
   img.imageSize = new Size(width, 8);
 
-  if (family !== "small" && d.inhaal) {
+  if (TOON_TIP && family !== "small" && d.inhaal) {
     w.addSpacer(8);
     const line = w.addStack();
     line.backgroundColor = C.hl;
