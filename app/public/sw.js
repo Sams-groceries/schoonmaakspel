@@ -42,7 +42,11 @@ self.addEventListener('notificationclick', (e) => {
   const target = new URL((e.notification.data && e.notification.data.url) || './', self.registration.scope).href;
   e.waitUntil((async () => {
     const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const c of list) if ('focus' in c) return c.focus();
+    for (const c of list) if ('focus' in c) {
+      // Een melding met een eigen pagina (Wrapped) opent die ook als de app al open staat.
+      if (new URL(target).search) try { await c.navigate(target); } catch { c.postMessage({ open: target }); }
+      return c.focus();
+    }
     return self.clients.openWindow(target);
   })());
 });

@@ -1,7 +1,6 @@
 import { useState } from 'preact/hooks';
 import type { Api } from '../types';
 import { errMsg } from '../ctx';
-import { DEFAULT_LOCK_AT } from '../config';
 
 function Brand({ sub }: { sub: string }) {
   return (
@@ -56,7 +55,7 @@ export function Setup({ api, onDone }: { api: Api; onDone: () => void }) {
       <div class="card pad" style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
         <span style={{ fontWeight: 700 }}>Nieuw huishouden</span>
         <span class="muted small">Je krijgt een code om de ander uit te nodigen. De standaardtaken staan er al in.</span>
-        <button class="btn" disabled={busy} onClick={() => go(() => api.createHousehold(name, DEFAULT_LOCK_AT))}>Begin</button>
+        <button class="btn" disabled={busy} onClick={() => go(() => api.createHousehold(name))}>Begin</button>
       </div>
       <div class="card pad" style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
         <span style={{ fontWeight: 700 }}>Ik heb een code</span>

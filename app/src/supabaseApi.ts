@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { Api, BoardTask, Completion, Household, Member, Proposal, ProposalKind, Snapshot, Standing } from './types';
+import type { Api, BoardTask, Change, ChangeKind, Completion, Household, LogRow, Member, Snapshot, Standing } from './types';
 
 const nice = (e: unknown): Error => {
   const m = (e as { message?: string })?.message ?? String(e);
@@ -63,8 +63,8 @@ export class SupabaseApi implements Api {
     return !!this.hhId;
   }
 
-  async createHousehold(displayName: string, lockAt: string) {
-    await this.rpc('create_household', { p_display_name: displayName, p_lock_at: lockAt });
+  async createHousehold(displayName: string) {
+    await this.rpc('create_household', { p_display_name: displayName });
   }
 
   async joinHousehold(code: string, displayName: string) {
@@ -73,22 +73,22 @@ export class SupabaseApi implements Api {
 
   async load(): Promise<Snapshot> {
     if (!this.hhId) await this.hasHousehold();
-    const [hh, mem, board, feed, st, props] = await Promise.all([
+    const [hh, mem, board, feed, st, changes] = await Promise.all([
       this.sb.from('households').select('*').single(),
       this.sb.from('members').select('*').order('created_at'),
       this.sb.rpc('board'),
-      this.sb.from('completions').select('id, task_id, user_id, partner_id, done_at, quantity, points, tasks(name, unit_label)').order('done_at', { ascending: false }).limit(40),
+      this.sb.from('completions').select('id, task_id, custom_name, user_id, partner_id, done_at, quantity, points, tasks(name, unit_label)').order('done_at', { ascending: false }).limit(300),
       this.sb.rpc('standings'),
-      this.sb.from('proposals').select('*, tasks(name)').order('created_at', { ascending: false }).limit(30),
+      this.sb.from('proposals').select('id, proposed_by, kind, task_id, label, payload, previous, created_at').in('status', ['applied', 'accepted']).order('created_at', { ascending: false }).limit(200),
     ]);
-    for (const r of [hh, mem, board, feed, st, props]) if (r.error) throw nice(r.error);
+    for (const r of [hh, mem, board, feed, st, changes]) if (r.error) throw nice(r.error);
     return {
       household: hh.data as Household,
       members: mem.data as Member[],
       board: (board.data as BoardTask[]).map((t) => ({ ...t, factor: Number(t.factor) })),
-      feed: (feed.data as any[]).map((c) => ({ ...c, task_name: c.tasks?.name ?? '?', unit_label: c.tasks?.unit_label ?? null })) as Completion[],
+      feed: (feed.data as any[]).map((c) => ({ ...c, task_name: c.custom_name ?? c.tasks?.name ?? '?', unit_label: c.tasks?.unit_label ?? null })) as Completion[],
       standings: (st.data as any[]).map((s) => ({ ...s, points: Number(s.points), tasks: Number(s.tasks) })) as Standing[],
-      proposals: (props.data as any[]).map((p) => ({ ...p, task_name: p.tasks?.name ?? null })) as Proposal[],
+      changes: changes.data as Change[],
     };
   }
 
@@ -103,24 +103,27 @@ export class SupabaseApi implements Api {
     return { ...c, task_name: '', unit_label: null };
   }
 
+  async completeCustom(name: string, points: number, together: boolean): Promise<Completion> {
+    const c = await this.rpc<any>('complete_custom', { p_name: name, p_points: points, p_together: together });
+    this.notify('completion', c.id);
+    return { ...c, task_name: c.custom_name, unit_label: null };
+  }
+
   async undo(id: string) {
     const undoId = await this.rpc<string>('undo_completion', { p_completion_id: id });
     if (undoId) this.notify('undo', undoId);
   }
 
-  async propose(kind: ProposalKind, taskId: string | null, payload: Record<string, unknown>, reason?: string) {
-    const p = await this.rpc<Proposal>('propose_change', { p_kind: kind, p_task_id: taskId, p_payload: payload, p_reason: reason ?? null });
-    if (p.status === 'open') this.notify('proposal', p.id);
-    return p;
+  async change(kind: ChangeKind, taskId: string | null, payload: Record<string, unknown>) {
+    const p = await this.rpc<{ id: string }>('propose_change', { p_kind: kind, p_task_id: taskId, p_payload: payload });
+    this.notify('change', p.id);
   }
 
-  async decide(id: string, accept: boolean) {
-    await this.rpc('decide_proposal', { p_proposal_id: id, p_accept: accept });
-    this.notify('decision', id);
+  async monthLog(month: string): Promise<LogRow[]> {
+    const rows = await this.rpc<any[]>('month_log', { p_month: month });
+    return rows.map(({ local_at, ...r }) => ({ ...r, at: local_at, factor: Number(r.factor) }));
   }
 
-  async withdraw(id: string) { await this.rpc('withdraw_proposal', { p_proposal_id: id }); }
-  async voteLock() { await this.rpc('vote_lock'); }
   async rotateWidgetKey() { await this.rpc('rotate_widget_key'); }
   widgetBase() { return `${this.url}/functions/v1/widget`; }
 

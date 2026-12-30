@@ -8,8 +8,7 @@ export interface Household {
   timezone: string;
   lock_fraction: number;
   cap: number;
-  locked_at: string | null;
-  lock_votes: string[];
+  season_start: string; // YYYY-MM-DD: vanaf deze maand tellen gewonnen maanden mee
   widget_key?: string;
 }
 
@@ -27,6 +26,7 @@ export interface Task {
   kind: Kind;
   base_points: number;
   peak_days: number | null;
+  never_lock: boolean;
   done_definition: string[];
   unit_label: string | null;
   max_units: number | null;
@@ -45,7 +45,7 @@ export interface BoardTask extends Task {
 
 export interface Completion {
   id: string;
-  task_id: string;
+  task_id: string | null; // null = losse klus
   user_id: string;
   partner_id: string | null;
   done_at: string;
@@ -55,20 +55,34 @@ export interface Completion {
   unit_label: string | null;
 }
 
-export type ProposalKind = 'update_task' | 'add_task' | 'remove_task' | 'update_rules';
+export type ChangeKind = 'update_task' | 'add_task' | 'remove_task' | 'update_rules';
 
-export interface Proposal {
+// Eén regel uit het logboek van instellingen. Wijzigingen gelden altijd meteen.
+export interface Change {
   id: string;
   proposed_by: string;
-  kind: ProposalKind;
+  kind: ChangeKind;
   task_id: string | null;
-  task_name: string | null;
+  label: string | null;
   payload: Record<string, unknown>;
-  reason: string | null;
-  status: 'open' | 'accepted' | 'rejected' | 'withdrawn' | 'applied';
-  decided_by: string | null;
-  decided_at: string | null;
+  previous: Record<string, unknown>;
   created_at: string;
+}
+
+// Eén afvinking uit een hele maand, voor de Wrapped. `at` is Nederlandse tijd.
+export interface LogRow {
+  id: string;
+  task_id: string | null;
+  name: string;
+  room: string;
+  custom: boolean;
+  user_id: string;
+  partner_id: string | null;
+  at: string;
+  quantity: number;
+  unit_label: string | null;
+  points: number;
+  factor: number;
 }
 
 export interface Standing {
@@ -84,7 +98,7 @@ export interface Snapshot {
   board: BoardTask[];
   feed: Completion[];
   standings: Standing[];
-  proposals: Proposal[];
+  changes: Change[];
 }
 
 export interface Api {
@@ -95,15 +109,14 @@ export interface Api {
   signUp(email: string, password: string): Promise<void>;
   signOut(): Promise<void>;
   hasHousehold(): Promise<boolean>;
-  createHousehold(displayName: string, lockAt: string): Promise<void>;
+  createHousehold(displayName: string): Promise<void>;
   joinHousehold(code: string, displayName: string): Promise<void>;
   load(): Promise<Snapshot>;
   complete(taskId: string, quantity: number, together: boolean): Promise<Completion>;
+  completeCustom(name: string, points: number, together: boolean): Promise<Completion>;
   undo(completionId: string): Promise<void>;
-  propose(kind: ProposalKind, taskId: string | null, payload: Record<string, unknown>, reason?: string): Promise<Proposal>;
-  decide(proposalId: string, accept: boolean): Promise<void>;
-  withdraw(proposalId: string): Promise<void>;
-  voteLock(): Promise<void>;
+  change(kind: ChangeKind, taskId: string | null, payload: Record<string, unknown>): Promise<void>;
+  monthLog(month: string): Promise<LogRow[]>; // month = YYYY-MM-01
   subscribe(cb: () => void): () => void;
   push: PushApi;
   rotateWidgetKey(): Promise<void>;

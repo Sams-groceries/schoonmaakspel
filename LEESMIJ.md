@@ -5,16 +5,18 @@ Sam vs Isabel: taken afvinken, punten scoren, maandelijks een winnaar.
 - `app/` — de web-app (Preact + Vite), installeerbaar op het beginscherm, met meldingen.
 - `supabase/migrations/0001_schoonmaakspel.sql` — database, puntenberekening en beveiliging.
 - `supabase/migrations/0002_ongedaan_maken.sql` — ongedaan maken binnen de lopende maand, met logboek.
+- `supabase/migrations/0003_vrij_aanpassen_losse_klus_wrapped.sql` — instellingen zonder vergrendeling (met logboek), "nooit op slot", losse klus, data voor de Wrapped.
+- `supabase/migrations/0004_wrapped_melding.sql` — melding op de 1e van de maand om 10:00 (bevat de project-URL).
 - `supabase/functions/notify/` — stuurt meldingen naar de ander (web push).
 - `supabase/functions/widget/` — stand voor een widget op het beginscherm (Scriptable / KWGT).
-- `test/` — tests van de database (`cd test && npm install && node test.mjs`).
+- `test/` — tests van de database (`cd test && npm install && node test.mjs`) en van de Wrapped-zinnen (`node wrapped.mjs`).
 
 ## Inrichten
 
 1. **Supabase**: nieuw project (regio Frankfurt).
-   - SQL Editor → New query → plak `0001_schoonmaakspel.sql` → Run. Daarna hetzelfde met `0002_ongedaan_maken.sql`.
+   - SQL Editor → New query → plak `0001_schoonmaakspel.sql` → Run. Daarna hetzelfde met `0002`, `0003` en `0004`, in die volgorde.
    - Edge Functions → Deploy a new function → Via Editor → naam `notify` → plak `supabase/functions/notify/index.ts` → Deploy.
-   - Idem met naam `widget` en `supabase/functions/widget/index.ts`; zet daarna bij `widget` **Verify JWT** uit.
+   - Idem met naam `widget` en `supabase/functions/widget/index.ts`; zet daarna bij allebei **Verify JWT** uit.
    - Authentication → Sign In / Providers → Email: zet **Confirm email** uit.
 2. **App koppelen**: zet de Project URL en de publishable (anon) key in `app/src/config.ts`.
    Nooit de secret / service_role key.
@@ -34,6 +36,9 @@ Sam vs Isabel: taken afvinken, punten scoren, maandelijks een winnaar.
 - Halverwege de piek: de basispunten. Op de piek: ×2, en dat blijft zo.
 - Was ophangen kan alleen als er een was gedraaid is (binnen 12 uur), en elke was één keer.
 - Opvouwen telt per mand.
-- Tot 1 januari kun je alles vrij aanpassen. Daarna (of eerder als jullie allebei op
-  Vergrendelen drukken) gaat een wijziging alleen door als de ander akkoord geeft.
+- Bij een taak met het vinkje **Nooit op slot** (zoals Afval) kan afvinken altijd, voor minstens de basispunten.
+- **Losse klus**: eigen naam en eigen punten, zonder maximum. Dat spreek je onderling af.
+- Iedereen mag altijd alles aanpassen. Het geldt meteen, de ander krijgt een melding en het staat in het logboek.
+- Op de 1e van de maand staat de **Wrapped** van de vorige maand klaar; oude staan bij Stand.
+- Maanden vóór `households.season_start` (1 januari 2027) zijn proef en tellen niet mee als gewonnen.
 - Verdiende punten veranderen nooit meer achteraf.

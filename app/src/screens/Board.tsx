@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { BoardTask } from '../types';
-import { type Ctx, isOpen, monthScores, nameOf } from '../ctx';
+import { type Ctx, freshWrapped, isOpen, monthScores, nameOf } from '../ctx';
 import { ago, daysLeftInMonth, monthKey, monthName, nlNum, until } from '../format';
-import { IconLock } from '../icons';
+import { IconArrow, IconLock, IconPlus } from '../icons';
 
 export function ScoreHeader({ ctx, dark = false }: { ctx: Ctx; dark?: boolean }) {
   const { snap } = ctx;
@@ -63,18 +63,33 @@ function rowMeta(ctx: Ctx, t: BoardTask) {
   return `${room}${ago(t.last_done_at)}`;
 }
 
-export function Board({ ctx, onOpen }: { ctx: Ctx; onOpen: (t: BoardTask) => void }) {
+export function Board({ ctx, onOpen, onCustom }: { ctx: Ctx; onOpen: (t: BoardTask) => void; onCustom: () => void }) {
   const { snap } = ctx;
   // Eén lijst: alles wat nu kan. "Was ophangen" verschijnt pas als er een was gedraaid is.
   const open = snap.board.filter(isOpen).sort((a, b) => b.points - a.points || a.sort - b.sort);
   const locked = snap.board.filter((t) => t.status === 'locked').sort((a, b) => +new Date(a.unlock_at!) - +new Date(b.unlock_at!));
 
+  const wrapped = freshWrapped(snap);
+
   return (
     <div>
       <header style={{ padding: '22px 20px 18px' }}><ScoreHeader ctx={ctx} /></header>
 
+      {wrapped && (
+        <button onClick={() => ctx.openWrapped(wrapped)} style={{ display: 'flex', alignItems: 'center', gap: 12, width: 'calc(100% - 24px)', margin: '0 12px 18px', padding: '16px 18px', border: 0, borderRadius: 16, background: 'var(--ink)', color: 'var(--paper)', textAlign: 'left' }}>
+          <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <span style={{ fontSize: 18, fontWeight: 700, color: 'var(--hl)' }}>{monthName(wrapped)} Wrapped</span>
+            <span style={{ fontSize: 14, color: '#C9C0B5' }}>Kijk terug op jullie maand</span>
+          </span>
+          <IconArrow />
+        </button>
+      )}
+
       <section style={{ marginTop: 8 }}>
-        <span class="label" style={{ display: 'block', margin: '0 20px 10px' }}>Nu het meeste waard</span>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, margin: '0 12px 6px 20px' }}>
+          <span class="label">Nu het meeste waard</span>
+          <button class="btn text" style={{ width: 'auto', padding: '0 8px', gap: 6, color: 'var(--ink)' }} onClick={onCustom}><IconPlus />Losse klus</button>
+        </div>
         <div class="card">
           {open.length === 0 && <div class="pad muted">Alles is net gedaan. Lekker bezig.</div>}
           {open.map((t) => (

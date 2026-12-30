@@ -3,7 +3,8 @@ import type { BoardTask, Household, Task } from './types';
 
 export interface DemoCompletion {
   id: string;
-  task_id: string;
+  task_id: string | null;
+  custom_name?: string;
   user_id: string;
   partner_id: string | null;
   done_at: string;
@@ -26,11 +27,11 @@ export function computeState(t: Task & { max_per_day?: number | null; requires_w
   };
   if (t.kind === 'interval' && last && t.peak_days) {
     const f = (now - +new Date(last.done_at)) / DAY / t.peak_days;
-    if (f < h.lock_fraction) {
+    if (f < h.lock_fraction && !t.never_lock) {
       s.status = 'locked'; s.points = 0; s.factor = 0;
       s.unlock_at = new Date(+new Date(last.done_at) + h.lock_fraction * t.peak_days * DAY).toISOString();
     } else {
-      const m = Math.min(h.cap, h.cap * f);
+      const m = Math.max(t.never_lock ? 1 : 0, Math.min(h.cap, h.cap * f));
       s.factor = Math.round(m * 100) / 100;
       s.points = Math.round(t.base_points * m);
       s.status = f >= 1 ? 'peak' : h.cap * f > 1 ? 'overdue' : 'available';

@@ -22,13 +22,20 @@ await db.exec(`
 `);
 await db.exec(fs.readFileSync(new URL('../supabase/migrations/0001_schoonmaakspel.sql', import.meta.url), 'utf8'));
 await db.exec(fs.readFileSync(new URL('../supabase/migrations/0002_ongedaan_maken.sql', import.meta.url), 'utf8'));
+
+// Een huishouden zoals het nu live staat: gemaakt vóór 0003, met een taak die al gedaan is en een open voorstel.
+const OLD = '00000000-0000-0000-0000-0000000000dd';
+await db.exec(`insert into auth.users values ('${OLD}'); select set_config('request.jwt.claim.sub', '${OLD}', false);
+  select create_household('Oud', '2027-01-01T00:00:00+01');
+  select complete_task((select id from tasks where name = 'Afval wegbrengen'));
+  select complete_task((select id from tasks where name = 'Toilet schoonmaken'));
+  insert into proposals (household_id, proposed_by, kind, task_id, payload) select household_id, '${OLD}', 'update_task', id, '{"base_points": 9}' from tasks where name = 'Oven schoonmaken';`);
+await db.exec(fs.readFileSync(new URL('../supabase/migrations/0003_vrij_aanpassen_losse_klus_wrapped.sql', import.meta.url), 'utf8'));
 // Geen extra rechten: de migratie geeft zelf de juiste rechten (zoals in een nieuw Supabase-project).
 await db.exec(`revoke all on all functions in schema public from public;
-  grant execute on function public.my_household(), public.is_locked(uuid), public.board(), public.standings(),
-    public.create_household(text, timestamptz), public.join_household(text, text),
+  grant execute on function public.my_household(), public.standings(), public.join_household(text, text),
     public.complete_task(uuid, int, boolean), public.undo_completion(uuid),
-    public.vote_lock(), public.propose_change(text, uuid, jsonb, text),
-    public.decide_proposal(uuid, boolean), public.withdraw_proposal(uuid), public.rotate_widget_key()
+    public.propose_change(text, uuid, jsonb, text), public.rotate_widget_key()
     to authenticated;`);
 
 let fails = 0;
@@ -45,11 +52,21 @@ async function asErr(user, sql, params = []) {
 const su = async (sql, params = []) => (await db.query(sql, params)).rows;
 const board = async (u) => Object.fromEntries((await as(u, 'select * from board()')).map(r => [r.name, r]));
 
+console.log('Overgang van een bestaand huishouden');
+const oldH = (await as(OLD, 'select * from households'))[0];
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+ok(ymd(oldH.season_start) === '2027-01-01' && oldH.locked_at === null, 'eerste echte maand blijft januari, niets meer vergrendeld');
+let ob = await board(OLD);
+ok(ob['Afval wegbrengen'].never_lock && ob['Afval wegbrengen'].status === 'available' && ob['Afval wegbrengen'].points === 2, 'afval net gedaan: toch open, 2 punten');
+ok(ob['Toilet schoonmaken'].status === 'locked', 'andere taken gaan nog gewoon op slot');
+ok(ob['Oven schoonmaken'].base_points === 12 && (await as(OLD, 'select * from proposals'))[0].status === 'withdrawn', 'open voorstel is vervallen, niet stiekem doorgevoerd');
+ok((await as(OLD, 'select * from completions')).length === 2, 'afvinkingen staan er nog');
+
 console.log('Huishouden');
-const [h] = await as(SAM, `select * from create_household('Sam', '2027-01-01T00:00:00+01')`);
+const [h] = await as(SAM, `select * from create_household('Sam')`);
 ok(h.join_code.length === 6, `join code ${h.join_code}`);
 await as(ISA, `select * from join_household($1, 'Isabel')`, [h.join_code.toLowerCase()]);
-ok((await su('select count(*)::int n from members'))[0].n === 2, 'Isabel is lid');
+ok((await su('select count(*)::int n from members where household_id = $1', [h.id]))[0].n === 2, 'Isabel is lid');
 const [eve] = await as(EVE, `select * from create_household('Eve')`);
 ok(!!(await asErr(EVE, `select * from join_household($1, 'Eve2')`, [h.join_code])), 'derde persoon kan niet joinen');
 
@@ -168,36 +185,69 @@ const st = await as(SAM, 'select * from standings()');
 const pts = Object.fromEntries(st.map(r => [r.user_id, Number(r.points)]));
 ok(pts[SAM] > 0 && pts[ISA] > 0, `stand: Sam ${pts[SAM]}, Isabel ${pts[ISA]}`);
 
-console.log('Regels, vergrendelen, voorstellen');
+console.log('Instellingen: meteen geldig, met logboek');
 const raam = b['Ramen lappen (binnen)'].id;
-const [p1] = await as(SAM, `select * from propose_change('update_task', $1, '{"base_points": 15}')`, [raam]);
-ok(p1.status === 'applied', 'inrichtfase: wijziging direct doorgevoerd');
+const [p1] = await as(SAM, `select * from propose_change('update_task', $1, '{"base_points": 15, "peak_days": 90}')`, [raam]);
+ok(p1.status === 'applied' && p1.label === 'Ramen lappen (binnen)', 'wijziging direct doorgevoerd en gelogd');
+ok(p1.previous.base_points === 12 && p1.previous.peak_days === 120 && Object.keys(p1.previous).length === 2, 'logboek bewaart de oude waarden (12 punten, 120 dagen)');
 ok((await su('select base_points from tasks where id = $1', [raam]))[0].base_points === 15, 'ramen nu 15');
-ok(!!(await asErr(SAM, `update tasks set base_points = 99 where id = $1 returning id`, [raam])) || (await su('select base_points from tasks where id = $1', [raam]))[0].base_points === 15, 'direct tabel wijzigen kan niet');
-let [hh] = await as(SAM, 'select * from vote_lock()');
-ok(hh.locked_at && new Date(hh.locked_at) > new Date(), 'na 1 stem nog niet vergrendeld');
-[hh] = await as(ISA, 'select * from vote_lock()');
-ok(new Date(hh.locked_at) <= new Date(), 'na 2 stemmen vergrendeld');
-const [p2] = await as(SAM, `select * from propose_change('update_task', $1, '{"base_points": 18}', 'rotklus')`, [raam]);
-ok(p2.status === 'open', 'na vergrendelen: voorstel staat open');
-ok((await su('select base_points from tasks where id = $1', [raam]))[0].base_points === 15, 'nog niet doorgevoerd');
-ok(!!(await asErr(SAM, 'select * from decide_proposal($1, true)', [p2.id])), 'Sam kan eigen voorstel niet goedkeuren');
-ok(!!(await asErr(EVE, 'select * from decide_proposal($1, true)', [p2.id])), 'buitenstaander kan niet beslissen');
-const [p2b] = await as(ISA, 'select * from decide_proposal($1, true)', [p2.id]);
-ok(p2b.status === 'accepted' && (await su('select base_points from tasks where id = $1', [raam]))[0].base_points === 18, 'Isabel akkoord → 18');
+ok(!!(await asErr(SAM, `update tasks set base_points = 99 where id = $1 returning id`, [raam])), 'direct in de tabel wijzigen kan niet');
+const [p2] = await as(ISA, `select * from propose_change('update_task', $1, '{"name": "Ramen binnen"}')`, [raam]);
+ok(p2.label === 'Ramen lappen (binnen)' && p2.previous.name === 'Ramen lappen (binnen)', 'hernoemen: oude naam in logboek');
 const [p3] = await as(ISA, `select * from propose_change('update_rules', null, '{"cap": 3}')`);
-await as(SAM, 'select * from decide_proposal($1, false)', [p3.id]);
-ok((await su('select cap from households where id = $1', [h.id]))[0].cap == 2, 'afgewezen regelwijziging niet doorgevoerd');
-const [p4] = await as(ISA, `select * from propose_change('add_task', null, '{"name":"Balkon vegen","kind":"interval","base_points":4,"peak_days":28,"done_definition":["Vegen","Plantenbak netjes"]}')`);
-await as(SAM, 'select * from decide_proposal($1, true)', [p4.id]);
+ok(Number(p3.previous.cap) === 2 && Number((await su('select cap from households where id = $1', [h.id]))[0].cap) === 3, 'spelregel meteen aangepast, ×2 → ×3 gelogd');
+await as(ISA, `select * from propose_change('update_rules', null, '{"cap": 2}')`);
+await as(ISA, `select * from propose_change('add_task', null, '{"name":"Balkon vegen","kind":"interval","base_points":4,"peak_days":28,"never_lock":true,"done_definition":["Vegen","Plantenbak netjes"]}')`);
 b = await board(SAM);
-ok(b['Balkon vegen'] && b['Balkon vegen'].done_definition.length === 2, 'nieuwe taak toegevoegd na akkoord');
-const [p5] = await as(SAM, `select * from propose_change('remove_task', $1, '{}')`, [b['Vensterbanken afnemen'].id]);
-await as(ISA, 'select * from decide_proposal($1, true)', [p5.id]);
+ok(b['Balkon vegen']?.done_definition.length === 2 && b['Balkon vegen'].never_lock, 'nieuwe taak meteen op het bord, met vinkje');
+await as(SAM, `select * from propose_change('remove_task', $1, '{}')`, [b['Vensterbanken afnemen'].id]);
 b = await board(SAM);
-ok(!b['Vensterbanken afnemen'], 'taak verwijderd na akkoord');
+ok(!b['Vensterbanken afnemen'], 'taak meteen verwijderd');
+ok(!!(await asErr(EVE, `select * from propose_change('update_task', $1, '{"base_points": 1}')`, [raam])), 'buitenstaander kan niets aanpassen');
+const lg = await as(ISA, 'select * from proposals order by created_at');
+ok(lg.length === 6 && lg.every((x) => x.status === 'applied') && lg[0].proposed_by === SAM && lg[1].proposed_by === ISA, 'Isabel ziet het hele logboek, met wie het deed');
+ok(!!(await asErr(SAM, 'delete from proposals')) && !!(await asErr(SAM, `update proposals set label = 'x'`)), 'logboek is niet aan te passen');
 const pastPoints = (await su('select sum(points)::int s from completions'))[0].s;
 ok(pastPoints > 0, `verdiende punten blijven staan (${pastPoints})`);
+
+console.log('Nooit op slot');
+const afval = b['Afval wegbrengen'].id;
+ok(b['Afval wegbrengen'].never_lock, 'afval staat standaard op nooit op slot');
+const [a1] = await as(SAM, 'select * from complete_task($1)', [afval]);
+const [a2] = await as(ISA, 'select * from complete_task($1)', [afval]);
+ok(a1.points === 2 && a2.points === 2, 'twee keer achter elkaar kan: 2 en 2 punten');
+const atA = async (days) => { await su(`update completions set done_at = now() - (${days} * interval '1 day') where task_id = $1`, [afval]); return (await board(ISA))['Afval wegbrengen']; };
+x = await atA(1);   ok(x.points === 2 && x.status === 'available' && Number(x.factor) === 1, `dag 1: minstens de basispunten (${x.points})`);
+x = await atA(4.5); ok(x.points === 3 && x.status === 'overdue', `dag 4,5: loopt op (${x.points})`);
+x = await atA(6);   ok(x.points === 4 && x.status === 'peak', `dag 6: piek ${x.points}`);
+await as(SAM, `select * from propose_change('update_task', $1, '{"never_lock": false}')`, [afval]);
+await as(SAM, 'select * from complete_task($1)', [afval]);
+ok((await board(SAM))['Afval wegbrengen'].status === 'locked', 'vinkje uit: gaat weer op slot');
+await as(SAM, `select * from propose_change('update_task', $1, '{"never_lock": true}')`, [afval]);
+ok((await board(SAM))['Afval wegbrengen'].status === 'available', 'vinkje aan: meteen weer open');
+
+console.log('Losse klus');
+const ptsNow = async () => Object.fromEntries((await as(SAM, 'select * from standings()')).filter(r => ymd(r.month) === ymd(new Date(new Date().getFullYear(), new Date().getMonth(), 1))).map(r => [r.user_id, Number(r.points)]));
+const l0 = await ptsNow();
+const [l1] = await as(ISA, `select * from complete_custom('  Kattenkots   opgeruimd ', 5)`);
+ok(l1.custom_name === 'Kattenkots opgeruimd' && l1.points === 5 && l1.task_id === null, 'eigen naam en 5 punten');
+const [l2] = await as(SAM, `select * from complete_custom('Hele schuur leeggehaald', 750, true)`);
+ok(l2.points === 375 && l2.partner_id === ISA, 'geen maximum, en samen delen werkt (750 → 375 elk)');
+const l3 = await ptsNow();
+ok(l3[ISA] - l0[ISA] === 380 && l3[SAM] - l0[SAM] === 375, 'telt mee in de stand');
+ok(!!(await asErr(ISA, `select * from complete_custom('   ', 5)`)) && !!(await asErr(ISA, `select * from complete_custom('Iets', 0)`)) && !!(await asErr(ISA, `select * from complete_custom('Iets', -5)`)), 'zonder naam of met 0 of minder punten kan niet');
+ok(!!(await asErr(SAM, 'select undo_completion($1)', [l1.id])), 'Sam kan Isabels losse klus niet ongedaan maken');
+const [{ undo_completion: lu }] = await as(ISA, 'select undo_completion($1)', [l1.id]);
+ok((await as(SAM, 'select task_name from undos where id = $1', [lu]))[0].task_name === 'Kattenkots opgeruimd', 'ongedaan maken: naam staat in het logboek');
+
+console.log('Wrapped-data');
+await su(`insert into completions (household_id, task_id, user_id, points, done_at) values
+  ($1, $2, $3, 7, '2026-10-31 23:30+01'), ($1, $2, $3, 8, '2026-11-01 00:10+01'), ($1, null, $3, 9, '2026-11-30 23:50+01'), ($1, $2, $3, 6, '2026-12-01 00:05+01')`.replace('null, $3, 9', '$2, $3, 9'), [h.id, raam, SAM]);
+const nov = (await as(ISA, `select * from month_log('2026-11-01')`)).filter((r) => r.name === 'Ramen binnen');
+ok(nov.length === 2 && nov[0].points === 8 && nov[1].points === 9, 'precies de maand, in Nederlandse tijd');
+const cur = await as(SAM, 'select * from month_log(now()::date)');
+ok(cur.some((r) => r.custom && r.name === 'Hele schuur leeggehaald'), 'losse klussen zitten erin');
+ok((await as(EVE, `select * from month_log('2026-11-01')`)).length === 0, 'Eve ziet alleen haar eigen maand');
 
 console.log('Widget');
 const key = (await su('select widget_key from households where id = $1', [h.id]))[0].widget_key;
@@ -212,6 +262,19 @@ ok((await su('select widget_data($1) w', ['fout']))[0].w === null, 'verkeerde sl
 ok(!!(await asErr(SAM, 'select widget_data($1)', [key])), 'app kan widget_data niet zelf aanroepen');
 const [nk] = await as(SAM, 'select rotate_widget_key() k');
 ok(nk.k !== key && (await su('select widget_data($1) w', [key]))[0].w === null, 'nieuwe sleutel: oude link werkt niet meer');
+
+console.log('Maandelijkse melding (0004)');
+await db.exec(`create schema net; create table net.calls (url text, body jsonb);
+  create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000)
+    returns bigint language sql as $$ insert into net.calls values (url, body); select 7::bigint $$;
+  create schema cron; create table cron.jobs (name text, schedule text, command text);
+  create function cron.schedule(job_name text, schedule text, command text) returns bigint language sql as $$ insert into cron.jobs values ($1, $2, $3); select 1::bigint $$;`);
+await db.exec(fs.readFileSync(new URL('../supabase/migrations/0004_wrapped_melding.sql', import.meta.url), 'utf8').replace(/create extension[^;]+;/g, ''));
+ok((await su('select schedule from cron.jobs'))[0].schedule === '0 8,9 1 * *', 'staat gepland op de 1e van de maand');
+await su('select send_wrapped_push(true, true)');
+const call = (await su('select * from net.calls'))[0];
+ok(call.body.type === 'wrapped' && call.body.dry === true && call.body.secret.length === 64 && call.url.endsWith('/functions/v1/notify'), 'roept notify aan met het geheim');
+ok(!!(await asErr(SAM, 'select send_wrapped_push(true, true)')), 'app kan de maandmelding niet zelf versturen');
 
 console.log('Meldingen-abonnementen');
 await as(SAM, `insert into push_subscriptions (user_id, endpoint, p256dh, auth) values ($1, 'https://push.example/sam', 'k', 'a')`, [SAM]);

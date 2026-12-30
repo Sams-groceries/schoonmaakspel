@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { Api, BoardTask, Snapshot } from './types';
-import { type Ctx, type ToastMsg, errMsg, nameOf } from './ctx';
+import { type Ctx, type ToastMsg, errMsg, markWrappedSeen, nameOf } from './ctx';
 import { Board } from './screens/Board';
 import { TaskSheet } from './screens/TaskSheet';
+import { CustomSheet } from './screens/CustomSheet';
+import { Wrapped } from './screens/Wrapped';
 import { Stand } from './screens/Stand';
 import { Rules } from './screens/Rules';
 import { Auth, Setup } from './screens/Auth';
@@ -11,11 +13,19 @@ import { IconBoard, IconSliders, IconTrophy } from './icons';
 type Phase = 'loading' | 'auth' | 'setup' | 'ready' | 'error';
 type Tab = 'bord' | 'stand' | 'regels';
 
+// Een melding "Wrapped staat klaar" opent de app met ?wrapped=2026-12.
+function wrappedFromUrl(href = location.href): string | null {
+  const m = new URL(href).searchParams.get('wrapped');
+  return m && /^\d{4}-\d{2}$/.test(m) ? `${m}-01` : null;
+}
+
 export function App({ api }: { api: Api }) {
   const [phase, setPhase] = useState<Phase>('loading');
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [tab, setTab] = useState<Tab>('bord');
   const [open, setOpen] = useState<string | null>(null);
+  const [custom, setCustom] = useState(false);
+  const [wrapped, setWrapped] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastMsg | null>(null);
   const [fatal, setFatal] = useState('');
   const toastTimer = useRef<number>();
@@ -35,6 +45,18 @@ export function App({ api }: { api: Api }) {
   }, [api]);
 
   useEffect(() => { api.onAuthChange(start); start(); }, []);
+
+  useEffect(() => {
+    const fromUrl = wrappedFromUrl();
+    if (fromUrl) {
+      setWrapped(fromUrl);
+      const u = new URL(location.href); u.searchParams.delete('wrapped');
+      history.replaceState(null, '', u.href);
+    }
+    const msg = (e: MessageEvent) => { const m = e.data?.open && wrappedFromUrl(e.data.open); if (m) setWrapped(m); };
+    navigator.serviceWorker?.addEventListener('message', msg);
+    return () => navigator.serviceWorker?.removeEventListener('message', msg);
+  }, []);
 
   useEffect(() => {
     if (phase !== 'ready') return;
@@ -59,9 +81,8 @@ export function App({ api }: { api: Api }) {
   );
 
   const me = api.userId()!;
-  const ctx: Ctx = { api, snap, me, reload, toast: showToast };
+  const ctx: Ctx = { api, snap, me, reload, toast: showToast, openWrapped: setWrapped };
   const openTask: BoardTask | undefined = open ? snap.board.find((t) => t.id === open) : undefined;
-  const pending = snap.proposals.some((p) => p.status === 'open' && p.proposed_by !== me);
 
   return (
     <div class="app">
@@ -72,12 +93,14 @@ export function App({ api }: { api: Api }) {
         </div>
       )}
       <main class="screen">
-        {tab === 'bord' && <Board ctx={ctx} onOpen={(t) => { setToast(null); setOpen(t.id); }} />}
+        {tab === 'bord' && <Board ctx={ctx} onOpen={(t) => { setToast(null); setOpen(t.id); }} onCustom={() => { setToast(null); setCustom(true); }} />}
         {tab === 'stand' && <Stand ctx={ctx} />}
         {tab === 'regels' && <Rules ctx={ctx} />}
       </main>
 
       {openTask && <TaskSheet ctx={ctx} task={openTask} onClose={() => setOpen(null)} />}
+      {custom && <CustomSheet ctx={ctx} onClose={() => setCustom(false)} />}
+      {wrapped && <Wrapped key={wrapped} ctx={ctx} month={wrapped} onClose={() => { markWrappedSeen(wrapped); setWrapped(null); }} />}
 
       {toast && (
         <div class={`toast ${toast.error ? 'err' : ''}`} role="status">
@@ -91,7 +114,7 @@ export function App({ api }: { api: Api }) {
         <button class={`tab ${tab === 'bord' ? 'on' : ''}`} onClick={() => setTab('bord')} aria-current={tab === 'bord'}><IconBoard />Bord</button>
         <button class={`tab ${tab === 'stand' ? 'on' : ''}`} onClick={() => setTab('stand')} aria-current={tab === 'stand'}><IconTrophy />Stand</button>
         <button class={`tab ${tab === 'regels' ? 'on' : ''}`} onClick={() => setTab('regels')} aria-current={tab === 'regels'}>
-          {pending && <span class="dot" aria-label="Voorstel wacht op jou" />}<IconSliders />Regels
+          <IconSliders />Regels
         </button>
       </nav>
     </div>

@@ -1,6 +1,6 @@
 // Demo: alles in het geheugen, zelfde regels als de echte database.
 import { computeState, type DemoCompletion } from './scoring';
-import type { Api, BoardTask, Completion, Household, Member, Proposal, ProposalKind, Snapshot, Standing, Task } from './types';
+import type { Api, BoardTask, Change, ChangeKind, Completion, Household, LogRow, Member, Snapshot, Standing, Task } from './types';
 
 type DTask = Task & { active: boolean; requires_within_hours: number | null; max_per_day: number | null };
 
@@ -34,9 +34,9 @@ function seedTasks(): DTask[] {
     ['Afval wegbrengen', 'Huishouden', 2, 6, ['Rest, plastic, papier en glas weg']],
     ['Robot onderhouden', 'Huishouden', 3, 14, ['Vuilwater geleegd', 'Schoon water bijgevuld', 'Borstels vrij van haar']],
   ];
-  const base = { unit_label: null, max_units: null, requires_task_id: null, active: true, requires_within_hours: null, max_per_day: null };
+  const base = { never_lock: false, unit_label: null, max_units: null, requires_task_id: null, active: true, requires_within_hours: null, max_per_day: null };
   const tasks: DTask[] = rows.map(([name, room, pts, peak, dod], i) => ({
-    ...base, id: uid(), name, room, kind: 'interval', base_points: pts, peak_days: peak, done_definition: dod, sort: (i + 1) * 10,
+    ...base, never_lock: name === 'Afval wegbrengen', id: uid(), name, room, kind: 'interval', base_points: pts, peak_days: peak, done_definition: dod, sort: (i + 1) * 10,
   }));
   const draai: DTask = { ...base, id: uid(), name: 'Was draaien', room: 'Was', kind: 'event', base_points: 1, peak_days: null, done_definition: [], sort: 300 };
   tasks.push(draai,
@@ -51,7 +51,7 @@ export class DemoApi implements Api {
   private listeners = new Set<() => void>();
   private household: Household = {
     id: 'demo', name: 'Thuis', join_code: 'DEMO42', timezone: 'Europe/Amsterdam',
-    lock_fraction: 0.25, cap: 2, locked_at: '2027-01-01T00:00:00+01:00', lock_votes: [],
+    lock_fraction: 0.25, cap: 2, season_start: '2026-11-01',
   };
   private members: Member[] = [
     { user_id: SAM, household_id: 'demo', display_name: 'Sam', color: '#2F5DA8' },
@@ -59,7 +59,7 @@ export class DemoApi implements Api {
   ];
   private tasks = seedTasks();
   private completions: DemoCompletion[] = [];
-  private proposals: Proposal[] = [];
+  private changes: Change[] = [];
 
   constructor() {
     const by = (n: string) => this.tasks.find((t) => t.name === n)!.id;
@@ -74,6 +74,34 @@ export class DemoApi implements Api {
     for (const [n, u, d, p] of hist) {
       this.completions.push({ id: uid(), task_id: by(n), user_id: u, partner_id: null, done_at: ago(d), quantity: n.startsWith('Opvouwen') ? 2 : 1, points: p, factor: 1, consumes: null });
     }
+    this.seedLastMonth();
+  }
+
+  // Een hele vorige maand, met een spannende laatste week, zodat je de Wrapped kunt bekijken.
+  private seedLastMonth() {
+    const n = new Date(), y = n.getFullYear(), m = n.getMonth();
+    const last = new Date(y, m, 0).getDate();
+    const start = +new Date(y, m - 1, 1), end = +new Date(y, m, 1);
+    this.completions = this.completions.filter((c) => +new Date(c.done_at) < start || +new Date(c.done_at) >= end);
+    const add = (day: number, h: number, u: string, name: string, points: number, o: { factor?: number; q?: number; duo?: boolean; custom?: boolean } = {}) => {
+      this.completions.push({
+        id: uid(), task_id: o.custom ? null : this.tasks.find((t) => t.name === name)!.id, custom_name: o.custom ? name : undefined,
+        user_id: u, partner_id: o.duo ? (u === SAM ? ISA : SAM) : null, done_at: new Date(y, m - 1, day, Math.floor(h), Math.round((h % 1) * 60)).toISOString(),
+        quantity: o.q ?? 1, points, factor: o.factor ?? 1, consumes: null,
+      });
+    };
+    add(1, 10.5, ISA, 'Toilet schoonmaken', 6); add(1, 19, SAM, 'Afval wegbrengen', 2); add(2, 20.2, SAM, 'Kattenbak scheppen', 1);
+    add(3, 18.5, ISA, 'Was draaien', 1); add(3, 20.7, ISA, 'Was ophangen', 4); add(4, 21, SAM, 'Kattenbak scheppen', 1);
+    add(5, 19.3, SAM, 'Opvouwen & opruimen', 8, { q: 2 }); add(6, 11, SAM, 'Kattenbak scheppen', 1); add(7, 10, SAM, 'Keuken grondig', 15);
+    add(7, 11.5, ISA, 'Stof afnemen', 6); add(7, 14, ISA, 'Bed verschonen', 6); add(7, 15, SAM, 'Opruimrondje', 3); add(8, 20, SAM, 'Kattenbak scheppen', 1);
+    add(9, 18, ISA, 'Was draaien', 1); add(9, 21, ISA, 'Was ophangen', 4); add(11, 19, SAM, 'Afval wegbrengen', 3); add(12, 20, SAM, 'Kattenbak scheppen', 2);
+    add(13, 12, ISA, 'Toilet schoonmaken', 7); add(14, 13, ISA, 'Koelkast uitmesten', 10); add(14, 15, SAM, 'Bank ontharen', 4, { duo: true });
+    add(16, 7.6, ISA, 'Kattenkots opgeruimd', 5, { custom: true }); add(17, 20, SAM, 'Kattenbak scheppen', 2); add(18, 18.4, ISA, 'Was draaien', 1);
+    add(18, 21, ISA, 'Was ophangen', 4); add(20, 19, SAM, 'Robot onderhouden', 4); add(21, 16, ISA, 'Opvouwen & opruimen', 8, { q: 2 });
+    add(last - 5, 20, SAM, 'Kattenbak scheppen', 2);
+    // Eindsprint van Sam, en het antwoord van Isabel
+    add(last - 2, 10, SAM, 'Keuken grondig', 24, { factor: 1.6 }); add(last - 2, 11.5, SAM, 'Toilet schoonmaken', 9, { factor: 1.5 }); add(last - 2, 14, SAM, 'Opruimrondje', 5);
+    add(last - 1, 13.3, ISA, 'Badkamer schoonmaken', 32, { factor: 1.6 }); add(last - 1, 20, SAM, 'Afval wegbrengen', 4);
   }
 
   private emit() { this.listeners.forEach((l) => l()); }
@@ -95,9 +123,9 @@ export class DemoApi implements Api {
       const { consumes: _c, ...s } = this.taskState(t);
       return { ...t, ...s };
     }).sort((a, b) => a.sort - b.sort);
-    const name = (id: string) => this.tasks.find((t) => t.id === id);
-    const feed: Completion[] = [...this.completions].sort((a, b) => +new Date(b.done_at) - +new Date(a.done_at)).slice(0, 40)
-      .map((c) => ({ id: c.id, task_id: c.task_id, user_id: c.user_id, partner_id: c.partner_id, done_at: c.done_at, quantity: c.quantity, points: c.points, task_name: name(c.task_id)?.name ?? '?', unit_label: name(c.task_id)?.unit_label ?? null }));
+    const name = (id: string | null) => this.tasks.find((t) => t.id === id);
+    const feed: Completion[] = [...this.completions].sort((a, b) => +new Date(b.done_at) - +new Date(a.done_at)).slice(0, 300)
+      .map((c) => ({ id: c.id, task_id: c.task_id, user_id: c.user_id, partner_id: c.partner_id, done_at: c.done_at, quantity: c.quantity, points: c.points, task_name: c.custom_name ?? name(c.task_id)?.name ?? '?', unit_label: name(c.task_id)?.unit_label ?? null }));
     const map = new Map<string, Standing>();
     for (const c of this.completions) {
       const d = new Date(c.done_at);
@@ -112,7 +140,7 @@ export class DemoApi implements Api {
     return {
       household: { ...this.household }, members: this.members, board, feed,
       standings: [...map.values()].sort((a, b) => b.month.localeCompare(a.month)),
-      proposals: [...this.proposals].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+      changes: [...this.changes].reverse(),
     };
   }
 
@@ -130,6 +158,29 @@ export class DemoApi implements Api {
     return { ...c, task_name: t.name, unit_label: t.unit_label };
   }
 
+  async completeCustom(name: string, points: number, together: boolean): Promise<Completion> {
+    const nm = name.trim().replace(/\s+/g, ' ');
+    if (!nm) throw new Error('Vul in wat je hebt gedaan');
+    if (!(points >= 1)) throw new Error('Kies minstens 1 punt');
+    const partner = together ? this.members.find((m) => m.user_id !== this.me)?.user_id ?? null : null;
+    const c: DemoCompletion = { id: uid(), task_id: null, custom_name: nm, user_id: this.me, partner_id: partner, done_at: new Date().toISOString(), quantity: 1, points: partner ? Math.ceil(points / 2) : points, factor: 1, consumes: null };
+    this.completions.push(c);
+    this.emit();
+    return { ...c, task_name: nm, unit_label: null };
+  }
+
+  async monthLog(month: string): Promise<LogRow[]> {
+    const p = (n: number) => String(n).padStart(2, '0');
+    return this.completions.map((c) => {
+      const d = new Date(c.done_at), t = this.tasks.find((x) => x.id === c.task_id);
+      return {
+        id: c.id, task_id: c.task_id, name: c.custom_name ?? t?.name ?? 'Klus', room: t?.room ?? '', custom: !c.task_id, user_id: c.user_id, partner_id: c.partner_id,
+        at: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:00`,
+        quantity: c.quantity, unit_label: t?.unit_label ?? null, points: c.points, factor: c.factor,
+      };
+    }).filter((r) => r.at.slice(0, 7) === month.slice(0, 7)).sort((a, b) => a.at.localeCompare(b.at));
+  }
+
   async undo(id: string) {
     const i = this.completions.findIndex((c) => c.id === id);
     if (i < 0) throw new Error('Deze afvinking bestaat niet meer');
@@ -142,49 +193,20 @@ export class DemoApi implements Api {
     this.emit();
   }
 
-  private locked() { return !!this.household.locked_at && +new Date(this.household.locked_at) <= Date.now(); }
-
-  private apply(p: Proposal) {
-    const d = p.payload as Record<string, any>;
-    if (p.kind === 'update_task') Object.assign(this.tasks.find((t) => t.id === p.task_id)!, d);
-    if (p.kind === 'add_task') this.tasks.push({
-      id: uid(), name: d.name, room: d.room ?? '', kind: d.kind ?? 'interval', base_points: d.base_points, peak_days: d.peak_days ?? null,
+  async change(kind: ChangeKind, taskId: string | null, payload: Record<string, unknown>) {
+    const d = payload as Record<string, any>;
+    const task = this.tasks.find((t) => t.id === taskId);
+    const old = (kind === 'update_rules' ? this.household : task ?? {}) as Record<string, unknown>;
+    const previous = kind === 'remove_task' ? { base_points: task?.base_points } : Object.fromEntries(Object.keys(d).filter((k) => k in old).map((k) => [k, old[k]]));
+    this.changes.push({ id: uid(), proposed_by: this.me, kind, task_id: taskId, label: task?.name ?? d.name ?? null, payload, previous, created_at: new Date().toISOString() });
+    if (kind === 'update_task') Object.assign(task!, d);
+    if (kind === 'add_task') this.tasks.push({
+      id: uid(), name: d.name, room: d.room ?? '', kind: d.kind ?? 'interval', base_points: d.base_points, peak_days: d.peak_days ?? null, never_lock: !!d.never_lock,
       done_definition: d.done_definition ?? [], unit_label: d.unit_label ?? null, max_units: null, requires_task_id: null,
       sort: 1000, active: true, requires_within_hours: null, max_per_day: null,
     });
-    if (p.kind === 'remove_task') this.tasks.find((t) => t.id === p.task_id)!.active = false;
-    if (p.kind === 'update_rules') Object.assign(this.household, d);
-  }
-
-  async propose(kind: ProposalKind, taskId: string | null, payload: Record<string, unknown>, reason?: string) {
-    const p: Proposal = {
-      id: uid(), proposed_by: this.me, kind, task_id: taskId, task_name: this.tasks.find((t) => t.id === taskId)?.name ?? null,
-      payload, reason: reason?.trim() || null, status: 'open', decided_by: null, decided_at: null, created_at: new Date().toISOString(),
-    };
-    if (!this.locked()) { this.apply(p); p.status = 'applied'; p.decided_by = this.me; p.decided_at = p.created_at; }
-    this.proposals.push(p);
-    this.emit();
-    return p;
-  }
-
-  async decide(id: string, accept: boolean) {
-    const p = this.proposals.find((x) => x.id === id)!;
-    if (p.proposed_by === this.me) throw new Error('De ander moet akkoord geven');
-    if (accept) this.apply(p);
-    p.status = accept ? 'accepted' : 'rejected'; p.decided_by = this.me; p.decided_at = new Date().toISOString();
-    this.emit();
-  }
-
-  async withdraw(id: string) {
-    const p = this.proposals.find((x) => x.id === id && x.proposed_by === this.me && x.status === 'open');
-    if (!p) throw new Error('Voorstel niet gevonden');
-    p.status = 'withdrawn'; this.emit();
-  }
-
-  async voteLock() {
-    const v = new Set(this.household.lock_votes); v.add(this.me);
-    this.household.lock_votes = [...v];
-    if (v.size >= 2) this.household.locked_at = new Date().toISOString();
+    if (kind === 'remove_task') task!.active = false;
+    if (kind === 'update_rules') Object.assign(this.household, d);
     this.emit();
   }
 

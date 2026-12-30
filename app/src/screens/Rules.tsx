@@ -1,88 +1,66 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { BoardTask, Kind, Proposal } from '../types';
-import { type Ctx, errMsg, isLocked, nameOf, otherOf } from '../ctx';
-import { nlNum, shortDate } from '../format';
-import { IconArrow, IconBell, IconLock } from '../icons';
+import type { BoardTask, Change, Kind } from '../types';
+import { type Ctx, errMsg, memberOf, nameOf, otherOf } from '../ctx';
+import { clock, nlNum } from '../format';
+import { IconBell } from '../icons';
 import { Sheet } from './TaskSheet';
 import { WidgetCard } from './WidgetCard';
 
-const kindLabel = (t: BoardTask) => t.kind === 'interval' ? `piek ${t.peak_days} d` : t.kind === 'per_unit' ? `per ${t.unit_label ?? 'keer'}` : t.requires_task_id ? 'na draaien' : 'los';
+const kindLabel = (t: BoardTask) => t.kind === 'interval' ? `${t.never_lock ? 'nooit op slot · ' : ''}piek ${t.peak_days} d` : t.kind === 'per_unit' ? `per ${t.unit_label ?? 'keer'}` : t.requires_task_id ? 'na draaien' : 'los';
 
-function Change({ ctx, p }: { ctx: Ctx; p: Proposal }) {
-  const t = ctx.snap.board.find((x) => x.id === p.task_id);
-  const d = p.payload as Record<string, any>;
-  const parts: preact.ComponentChildren[] = [];
-  const pair = (label: string, from: unknown, to: unknown) => (
-    <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-      {from !== undefined && from !== null && <span class="num" style={{ fontSize: 30, color: 'var(--muted-2)', textDecoration: 'line-through' }}>{String(from)}</span>}
-      {from !== undefined && from !== null && <IconArrow />}
-      <span class="num" style={{ fontSize: 30 }}>{String(to)}</span>
-      <span class="muted" style={{ fontSize: 14 }}>{label}</span>
-    </div>
-  );
-  if (p.kind === 'update_task') {
-    if ('base_points' in d) parts.push(pair('basispunten', p.status === 'open' ? t?.base_points : undefined, d.base_points));
-    if ('peak_days' in d) parts.push(pair('dagen tot piek', p.status === 'open' ? t?.peak_days : undefined, d.peak_days));
-    const rest = Object.keys(d).filter((k) => !['base_points', 'peak_days'].includes(k));
-    if (rest.length) parts.push(<span key="rest" class="muted small">Ook: {rest.map((k) => ({ name: 'naam', room: 'ruimte', done_definition: '"Klaar als"', unit_label: 'eenheid' } as any)[k] ?? k).join(', ')}</span>);
-  } else if (p.kind === 'add_task') {
-    parts.push(<span key="n" style={{ fontSize: 15 }}>{d.base_points} punten{d.peak_days ? ` · piek na ${d.peak_days} dagen` : ''}</span>);
-  } else if (p.kind === 'remove_task') {
-    parts.push(<span key="r" style={{ fontSize: 15 }}>Taak verwijderen</span>);
-  } else if (p.kind === 'update_rules') {
-    if ('lock_fraction' in d) parts.push(<span key="l" style={{ fontSize: 15 }}>Op slot: eerste {Math.round(d.lock_fraction * 100)}% tot de piek</span>);
-    if ('cap' in d) parts.push(<span key="c" style={{ fontSize: 15 }}>Op de piek: ×{nlNum(Number(d.cap))} de punten</span>);
-  }
-  const title = p.kind === 'add_task' ? `Nieuwe taak: ${d.name}` : p.kind === 'update_rules' ? 'Spelregels' : p.task_name ?? t?.name ?? 'Taak';
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <span style={{ fontSize: 18, fontWeight: 700 }}>{title}</span>
-      {parts}
-      {p.reason && <span style={{ fontSize: 15, color: 'var(--ink-2)', lineHeight: 1.4 }}>"{p.reason}"</span>}
-    </div>
-  );
+// "20 → 25 punten": wat er veranderde, met de oude waarde als we die weten.
+function changeLines(c: Change): string[] {
+  const d = c.payload as Record<string, any>, old = c.previous as Record<string, any>;
+  const ft = (k: string, f: (v: any) => string = String) => `${old[k] !== undefined && old[k] !== null ? `${f(old[k])} → ` : ''}${f(d[k])}`;
+  if (c.kind === 'add_task') return [`Nieuw · ${d.base_points} punten${d.peak_days ? `, piek na ${d.peak_days} dagen` : ''}`];
+  if (c.kind === 'remove_task') return ['Verwijderd'];
+  const l: string[] = [];
+  if ('name' in d) l.push(`Naam: ${ft('name')}`);
+  if ('base_points' in d) l.push(`${ft('base_points')} punten`);
+  if ('peak_days' in d) l.push(`Piek na ${ft('peak_days')} dagen`);
+  if ('never_lock' in d) l.push(d.never_lock ? 'Gaat nooit meer op slot' : 'Gaat weer op slot');
+  if ('room' in d) l.push(`Ruimte: ${ft('room', (v) => v || 'geen')}`);
+  if ('unit_label' in d) l.push(`Per ${ft('unit_label')}`);
+  if ('done_definition' in d) l.push('“Klaar als” aangepast');
+  if ('lock_fraction' in d) l.push(`Op slot: eerste ${ft('lock_fraction', (v) => `${Math.round(v * 100)}%`)}`);
+  if ('cap' in d) l.push(`Op de piek: ${ft('cap', (v) => `×${nlNum(Number(v))}`)}`);
+  return l.length ? l : ['Aangepast'];
 }
 
-function ProposalCard({ ctx, p }: { ctx: Ctx; p: Proposal }) {
-  const { snap, me, api } = ctx;
-  const mine = p.proposed_by === me;
-  const [busy, setBusy] = useState(false);
-  const act = async (f: () => Promise<void>, msg: string) => {
-    setBusy(true);
-    try { await f(); ctx.toast({ text: msg }); } catch (e) { ctx.toast({ text: errMsg(e), error: true }); }
-    await ctx.reload(); setBusy(false);
-  };
-  const by = snap.members.find((m) => m.user_id === p.proposed_by);
+function Logbook({ ctx }: { ctx: Ctx }) {
+  const { snap } = ctx;
+  const [n, setN] = useState(8);
   return (
-    <section style={{ margin: '12px 12px 0', background: 'var(--card)', border: '2px solid var(--ink)', borderRadius: 18, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <span class="label" style={{ color: by?.color }}>Voorstel van {mine ? 'jou' : by?.display_name}</span>
-      <Change ctx={ctx} p={p} />
-      {mine ? (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <span class="muted small">Wacht op {otherOf(snap, me)?.display_name ?? 'de ander'}</span>
-          <button class="btn ghost" style={{ width: 'auto', minHeight: 40, fontSize: 14 }} disabled={busy} onClick={() => act(() => api.withdraw(p.id), 'Voorstel ingetrokken')}>Intrekken</button>
-        </div>
-      ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-          <button class="btn ghost" disabled={busy} onClick={() => act(() => api.decide(p.id, false), 'Afgewezen')}>Afwijzen</button>
-          <button class="btn" disabled={busy} onClick={() => act(() => api.decide(p.id, true), 'Akkoord, de wijziging geldt nu')}>Akkoord</button>
-        </div>
-      )}
-      <span class="muted small">Geldt vanaf akkoord. Al verdiende punten blijven staan.</span>
+    <section class="section">
+      <span class="label">Logboek</span>
+      <div class="card">
+        {snap.changes.length === 0 && <div class="pad muted" style={{ fontSize: 15 }}>Nog niets aangepast. Elke wijziging komt hier te staan, met wie het deed.</div>}
+        {snap.changes.slice(0, n).map((c) => (
+          <div key={c.id} class="row" style={{ padding: '11px 16px', gap: 12, alignItems: 'flex-start' }}>
+            <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 4, marginTop: 6, flexShrink: 0, background: memberOf(snap, c.proposed_by)?.color ?? 'var(--faint)' }} />
+            <div class="main">
+              <span style={{ fontSize: 15, fontWeight: 600 }}>{c.kind === 'update_rules' ? 'Spelregels' : c.label ?? 'Taak'}</span>
+              {changeLines(c).map((l) => <span key={l} style={{ fontSize: 15 }}>{l}</span>)}
+              <span class="meta">{nameOf(snap, c.proposed_by)} · {clock(c.created_at)}</span>
+            </div>
+          </div>
+        ))}
+        {snap.changes.length > n && <button class="btn text" onClick={() => setN(n + 20)}>Toon oudere wijzigingen</button>}
+      </div>
     </section>
   );
 }
 
 function TaskEditor({ ctx, task, onClose }: { ctx: Ctx; task: BoardTask | null; onClose: () => void }) {
-  const locked = isLocked(ctx.snap);
+  const other = otherOf(ctx.snap, ctx.me)?.display_name;
   const [name, setName] = useState(task?.name ?? '');
   const [room, setRoom] = useState(task?.room ?? '');
   const [kind, setKind] = useState<Kind>(task?.kind ?? 'interval');
   const [pts, setPts] = useState(task?.base_points ?? 5);
   const [peak, setPeak] = useState(String(task?.peak_days ?? 14));
   const [unit, setUnit] = useState(task?.unit_label ?? 'keer');
+  const [never, setNever] = useState(task?.never_lock ?? false);
   const [dod, setDod] = useState((task?.done_definition ?? []).join('\n'));
-  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [sure, setSure] = useState(false);
@@ -94,19 +72,19 @@ function TaskEditor({ ctx, task, onClose }: { ctx: Ctx; task: BoardTask | null; 
     if (kind === 'interval' && !(peakN >= 1 && peakN <= 730)) return setErr('Piek na 1 tot 730 dagen');
     const lines = dod.split('\n').map((s) => s.trim()).filter(Boolean);
     const next: Record<string, unknown> = { name: name.trim(), room: room.trim(), base_points: pts, done_definition: lines };
-    if (kind === 'interval') next.peak_days = peakN;
+    if (kind === 'interval') { next.peak_days = peakN; next.never_lock = never; }
     if (kind === 'per_unit') next.unit_label = unit.trim() || 'keer';
     let payload: Record<string, unknown> = next;
     if (task) {
       payload = {};
-      const cur: Record<string, unknown> = { name: task.name, room: task.room, base_points: task.base_points, done_definition: task.done_definition, peak_days: task.peak_days, unit_label: task.unit_label };
+      const cur: Record<string, unknown> = { name: task.name, room: task.room, base_points: task.base_points, done_definition: task.done_definition, peak_days: task.peak_days, never_lock: task.never_lock, unit_label: task.unit_label };
       for (const [k, v] of Object.entries(next)) if (JSON.stringify(cur[k]) !== JSON.stringify(v)) payload[k] = v;
       if (!Object.keys(payload).length) return onClose();
     } else payload.kind = kind;
     setBusy(true);
     try {
-      const p = await ctx.api.propose(task ? 'update_task' : 'add_task', task?.id ?? null, payload, reason);
-      ctx.toast({ text: p.status === 'open' ? `Voorstel verstuurd naar ${otherOf(ctx.snap, ctx.me)?.display_name ?? 'de ander'}` : 'Opgeslagen' });
+      await ctx.api.change(task ? 'update_task' : 'add_task', task?.id ?? null, payload);
+      ctx.toast({ text: 'Opgeslagen' });
       await ctx.reload(); onClose();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   }
@@ -116,8 +94,8 @@ function TaskEditor({ ctx, task, onClose }: { ctx: Ctx; task: BoardTask | null; 
     if (!sure) { setSure(true); return; }
     setBusy(true);
     try {
-      const p = await ctx.api.propose('remove_task', task.id, {}, reason);
-      ctx.toast({ text: p.status === 'open' ? 'Voorstel om te verwijderen verstuurd' : 'Verwijderd' });
+      await ctx.api.change('remove_task', task.id, {});
+      ctx.toast({ text: `${task.name} verwijderd` });
       await ctx.reload(); onClose();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   }
@@ -125,7 +103,6 @@ function TaskEditor({ ctx, task, onClose }: { ctx: Ctx; task: BoardTask | null; 
   return (
     <Sheet onClose={onClose} label={task ? 'Taak aanpassen' : 'Taak toevoegen'}>
       <h1 style={{ fontSize: 24, fontWeight: 700 }}>{task ? 'Taak aanpassen' : 'Taak toevoegen'}</h1>
-      {locked && <span class="pill" style={{ alignSelf: 'flex-start' }}><IconLock size={13} />Vergrendeld: wordt een voorstel</span>}
       <label class="field"><span>Naam</span><input class="input" value={name} onInput={(e) => setName(e.currentTarget.value)} maxLength={60} /></label>
       <label class="field"><span>Ruimte</span><input class="input" value={room} onInput={(e) => setRoom(e.currentTarget.value)} maxLength={30} /></label>
       {!task && (
@@ -147,15 +124,24 @@ function TaskEditor({ ctx, task, onClose }: { ctx: Ctx; task: BoardTask | null; 
       {kind === 'interval' && (
         <label class="field"><span>Piek na … dagen</span><input class="input" inputMode="numeric" value={peak} onInput={(e) => setPeak(e.currentTarget.value.replace(/\D/g, ''))} /></label>
       )}
+      {kind === 'interval' && (
+        <label class="check" style={{ alignItems: 'flex-start' }}>
+          <input type="checkbox" checked={never} onChange={(e) => setNever(e.currentTarget.checked)} />
+          <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <span style={{ fontWeight: 600 }}>Nooit op slot</span>
+            <span class="muted small">Kan altijd, ook als hij net gedaan is. Levert minstens {pts} {pts === 1 ? 'punt' : 'punten'} op.</span>
+          </span>
+        </label>
+      )}
       {kind === 'per_unit' && (
         <label class="field"><span>Eenheid</span><input class="input" value={unit} onInput={(e) => setUnit(e.currentTarget.value)} placeholder="mand" /></label>
       )}
       <label class="field"><span>Klaar als… (één per regel)</span><textarea class="input" value={dod} onInput={(e) => setDod(e.currentTarget.value)} /></label>
-      {locked && <label class="field"><span>Waarom? (optioneel)</span><input class="input" value={reason} onInput={(e) => setReason(e.currentTarget.value)} maxLength={140} /></label>}
       {err && <span class="err-text">{err}</span>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <button class="btn" disabled={busy} onClick={save}>{locked ? 'Voorstel versturen' : 'Opslaan'}</button>
-        {task && <button class="btn danger" disabled={busy} onClick={remove}>{sure ? (locked ? 'Tik nog eens: verwijderen voorstellen' : 'Tik nog eens om te verwijderen') : 'Taak verwijderen'}</button>}
+        <button class="btn" disabled={busy} onClick={save}>Opslaan</button>
+        {other && <span class="muted small" style={{ textAlign: 'center' }}>Geldt meteen. {other} krijgt een melding.</span>}
+        {task && <button class="btn danger" disabled={busy} onClick={remove}>{sure ? 'Tik nog eens om te verwijderen' : 'Taak verwijderen'}</button>}
         <button class="btn text" onClick={onClose}>Annuleren</button>
       </div>
     </Sheet>
@@ -164,10 +150,9 @@ function TaskEditor({ ctx, task, onClose }: { ctx: Ctx; task: BoardTask | null; 
 
 function RulesEditor({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
   const h = ctx.snap.household;
-  const locked = isLocked(ctx.snap);
+  const other = otherOf(ctx.snap, ctx.me)?.display_name;
   const [lf, setLf] = useState(Number(h.lock_fraction));
   const [cap, setCap] = useState(Number(h.cap));
-  const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   async function save() {
@@ -177,8 +162,8 @@ function RulesEditor({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
     if (!Object.keys(payload).length) return onClose();
     setBusy(true);
     try {
-      const p = await ctx.api.propose('update_rules', null, payload, reason);
-      ctx.toast({ text: p.status === 'open' ? 'Voorstel verstuurd' : 'Opgeslagen' });
+      await ctx.api.change('update_rules', null, payload);
+      ctx.toast({ text: 'Opgeslagen' });
       await ctx.reload(); onClose();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   }
@@ -191,10 +176,10 @@ function RulesEditor({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
       <div class="field"><span>Punten op de piek</span>
         <div class="seg">{[1.5, 2, 2.5, 3].map((v) => <button type="button" key={v} class={cap === v ? 'on' : ''} onClick={() => setCap(v)}>×{nlNum(v)}</button>)}</div>
       </div>
-      {locked && <label class="field"><span>Waarom? (optioneel)</span><input class="input" value={reason} onInput={(e) => setReason(e.currentTarget.value)} maxLength={140} /></label>}
       {err && <span class="err-text">{err}</span>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <button class="btn" disabled={busy} onClick={save}>{locked ? 'Voorstel versturen' : 'Opslaan'}</button>
+        <button class="btn" disabled={busy} onClick={save}>Opslaan</button>
+        {other && <span class="muted small" style={{ textAlign: 'center' }}>Geldt meteen. {other} krijgt een melding.</span>}
         <button class="btn text" onClick={onClose}>Annuleren</button>
       </div>
     </Sheet>
@@ -207,8 +192,8 @@ function PushCard({ ctx }: { ctx: Ctx }) {
   const refresh = () => ctx.api.push.state().then(setState).catch(() => setState('unsupported'));
   useEffect(() => { refresh(); }, []);
   const text: Record<string, string> = {
-    'on': 'Aan. Je krijgt een melding als de ander iets afvinkt of iets voorstelt.',
-    'off': 'Krijg een melding als de ander iets afvinkt of een voorstel doet.',
+    'on': 'Aan. Je krijgt een melding als de ander iets afvinkt of aanpast.',
+    'off': 'Krijg een melding als de ander iets afvinkt of aanpast.',
     'denied': 'Meldingen zijn geblokkeerd. Zet ze aan in de instellingen van je telefoon.',
     'needs-install': 'Op iPhone werken meldingen alleen als de app op je beginscherm staat: Safari → Deel → Zet op beginscherm. Open hem daarna vanaf je beginscherm.',
     'unsupported': ctx.api.demo ? 'In de demo staan meldingen uit.' : 'Deze browser kan geen meldingen ontvangen.',
@@ -234,38 +219,17 @@ function PushCard({ ctx }: { ctx: Ctx }) {
 export function Rules({ ctx }: { ctx: Ctx }) {
   const { snap, me, api } = ctx;
   const h = snap.household;
-  const locked = isLocked(snap);
   const [edit, setEdit] = useState<BoardTask | 'new' | null>(null);
   const [rules, setRules] = useState(false);
-  const open = snap.proposals.filter((p) => p.status === 'open').sort((a, b) => Number(a.proposed_by === me) - Number(b.proposed_by === me));
-  const history = snap.proposals.filter((p) => p.status !== 'open').slice(0, 6);
   const tasks = [...snap.board].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name));
   const other = otherOf(snap, me);
-  const iVoted = h.lock_votes.includes(me);
-
-  const statusText: Record<string, string> = { accepted: 'akkoord', rejected: 'afgewezen', withdrawn: 'ingetrokken', applied: 'direct doorgevoerd' };
 
   return (
     <div>
-      <header style={{ padding: '22px 20px 6px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+      <header style={{ padding: '22px 20px 6px', display: 'flex', flexDirection: 'column', gap: 6 }}>
         <h1 style={{ fontSize: 26, fontWeight: 700 }}>Regels</h1>
-        <span class="pill"><IconLock size={13} />{locked ? `Vergrendeld sinds ${shortDate(h.locked_at!)}` : h.locked_at ? `Open tot ${shortDate(h.locked_at)}` : 'Open'}</span>
+        <span class="muted" style={{ fontSize: 15, lineHeight: 1.4 }}>Jullie kunnen allebei altijd alles aanpassen. Het geldt meteen, de ander krijgt een melding en het komt in het logboek.</span>
       </header>
-
-      {!locked && (
-        <section class="card pad" style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <span style={{ fontSize: 15, lineHeight: 1.45 }}>
-            <b>Inrichtfase.</b> Wijzigingen gelden meteen. {h.locked_at ? `Op ${shortDate(h.locked_at)} gaat alles op slot` : 'Straks gaat alles op slot'}, of eerder als jullie allebei op Vergrendelen drukken. Daarna kan iets alleen nog veranderen als jullie het allebei goedkeuren.
-          </span>
-          {iVoted
-            ? <span class="muted small">Jij wilt vergrendelen · wacht op {other?.display_name ?? 'de ander'}</span>
-            : <button class="btn ghost" onClick={async () => { try { await api.voteLock(); ctx.toast({ text: h.lock_votes.length ? 'Vergrendeld' : `Wacht op ${other?.display_name ?? 'de ander'}` }); } catch (e) { ctx.toast({ text: errMsg(e), error: true }); } await ctx.reload(); }}>
-                <IconLock size={16} />Nu vergrendelen{h.lock_votes.length ? ` (${nameOf(snap, h.lock_votes[0])} wil ook)` : ''}
-              </button>}
-        </section>
-      )}
-
-      {open.map((p) => <ProposalCard key={p.id} ctx={ctx} p={p} />)}
 
       <section class="section">
         <span class="label">Spelregels</span>
@@ -286,25 +250,10 @@ export function Rules({ ctx }: { ctx: Ctx }) {
             </button>
           ))}
         </div>
-        <div style={{ margin: '12px 12px 0' }}><button class="btn dashed" onClick={() => setEdit('new')}>{locked ? 'Nieuwe taak voorstellen' : 'Taak toevoegen'}</button></div>
+        <div style={{ margin: '12px 12px 0' }}><button class="btn dashed" onClick={() => setEdit('new')}>Taak toevoegen</button></div>
       </section>
 
-      {history.length > 0 && (
-        <section class="section">
-          <span class="label">Eerdere wijzigingen</span>
-          <div class="card">
-            {history.map((p) => (
-              <div key={p.id} class="row" style={{ padding: '10px 16px' }}>
-                <div class="main">
-                  <span style={{ fontSize: 15 }}>{p.kind === 'add_task' ? `Nieuw: ${(p.payload as any).name}` : p.kind === 'update_rules' ? 'Spelregels' : p.kind === 'remove_task' ? `Weg: ${p.task_name ?? 'taak'}` : p.task_name ?? 'Taak'}</span>
-                  <span class="meta">{nameOf(snap, p.proposed_by)} · {statusText[p.status]} · {shortDate(p.created_at)}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
+      <Logbook ctx={ctx} />
       <PushCard ctx={ctx} />
       <WidgetCard ctx={ctx} />
 
