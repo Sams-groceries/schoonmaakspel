@@ -26,7 +26,7 @@ Sam vs Isabel: taken afvinken, punten scoren, maandelijks een winnaar.
    - iPhone: in Safari → Deel → Zet op beginscherm, open hem vanaf het beginscherm, log in.
    - Android: in Chrome → Installeren.
    Daarna: Regels → Meldingen aanzetten, en eventueel Regels → Widget.
-5. Als jullie allebei een account hebben: zet in Supabase bij Authentication de optie
+5. Als jullie allebei een account hebben (bij ons gedaan op 30 december 2026): zet in Supabase bij Authentication de optie
    **Allow new users to sign up** uit, zodat niemand anders een account kan maken.
 
 ## Spelregels in het kort

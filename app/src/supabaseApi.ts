@@ -6,6 +6,7 @@ const nice = (e: unknown): Error => {
   if (/Invalid login credentials/i.test(m)) return new Error('E-mail of wachtwoord klopt niet');
   if (/already registered/i.test(m)) return new Error('Dit e-mailadres heeft al een account. Log in.');
   if (/Password should be/i.test(m)) return new Error('Kies een wachtwoord van minstens 6 tekens');
+  if (/signups? not allowed|signup.*disabled/i.test(m)) return new Error('Nieuwe accounts staan uit. Log in met je bestaande account.');
   if (/Failed to fetch|NetworkError/i.test(m)) return new Error('Geen verbinding. Probeer het zo nog eens.');
   return new Error(m);
 };
