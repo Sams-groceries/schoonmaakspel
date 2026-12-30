@@ -48,6 +48,10 @@ ok(get(sl, 'cover').points === 19, 'samen telt voor allebei in het totaal (6+6+5
 ok(get(sl, 'together').count === 1 && get(sl, 'custom').items[0].who === 'Isabel', 'samen en losse klus');
 ok(get(sl, 'result').season === 'Dit was een proefmaand. Vanaf april telt het echt.', 'proefmaand');
 
+ok(!/Gedeelde/.test(get(sl, 'biggest').line), 'één grootste klus: geen gedeelde plek');
+sl = make([row('02T10:00', 's', 'Oven schoonmaken', 12), row('04T10:00', 'i', 'Toilet schoonmaken', 12), row('05T10:00', 'i', 'Opvouwen & opruimen', 12)]);
+ok(get(sl, 'biggest').line.endsWith('Gedeelde eerste plek met de wc en de vouwwas.'), get(sl, 'biggest').line);
+
 console.log('Randgevallen');
 ok(make([]).length === 0, 'lege maand: niets');
 ok(make([row('31T23:59', 's', 'Afval wegbrengen', 2)]).at(-1).winner === S, 'één klus: gewoon een uitslag');
