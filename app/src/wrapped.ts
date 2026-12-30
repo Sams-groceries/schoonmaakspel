@@ -79,7 +79,8 @@ export function buildWrapped(input: WrappedInput): Slide[] {
   // Grootste klus
   const big = log.reduce((m, r) => (r.points > m.points ? r : m));
   const tied = [...new Set(log.filter((r) => r !== big && r.points === big.points && r.name !== big.name).map(phrase))];
-  const tie = !tied.length ? '' : tied.length === 1 ? ` Gedeelde eerste plek: ${tied[0]} leverde evenveel op.` : ` Gedeelde eerste plek met ${tied.slice(0, 3).slice(0, -1).join(', ')} en ${tied.slice(0, 3).at(-1)}.`;
+  const tie = !tied.length ? '' : tied.length === 1 ? ` Gedeelde eerste plek: ${tied[0]} leverde evenveel op.`
+    : ` Gedeelde eerste plek met ${tied.slice(0, Math.min(tied.length, 3) - 1).join(', ')} en ${tied[Math.min(tied.length, 3) - 1]}.`;
   slides.push({
     kind: 'biggest', who: big.partner_id ? null : who(big.user_id), task: big.name, points: big.points,
     line: `${cap(names(big))}, ${longDay(big.at)}.${big.partner_id ? ' Samen gedaan, dus elk de helft.' : big.factor >= 1.5 ? ' Lang blijven liggen, dus extra veel waard.' : ''}${tie}`,
