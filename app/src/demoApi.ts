@@ -109,6 +109,8 @@ export class DemoApi implements Api {
   private taskState(t: DTask) { return computeState(t, this.completions, this.hh()); }
 
   userId() { return this.me; }
+  async checkLogin() { return 'in' as const; }
+  async reachable() { return true; }
   onAuthChange() { /* demo: altijd ingelogd */ }
   async signIn() {}
   async signUp() {}
@@ -218,5 +220,14 @@ export class DemoApi implements Api {
   push = {
     state: async () => 'unsupported' as const,
     enable: async () => { throw new Error('In de demo staan meldingen uit'); },
+  };
+  account = {
+    passkeySupported: () => false,
+    passkeySignIn: async () => {},
+    passkeyAdd: async () => {},
+    passkeys: async () => [],
+    passkeyRemove: async () => {},
+    email: async () => '',
+    setPassword: async () => {},
   };
 }

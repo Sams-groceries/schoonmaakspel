@@ -22,6 +22,9 @@ export const IconArrow = ({ size = 20 }: P) => (
 export const IconBell = ({ size = 18 }: P) => (
   <svg {...base(size)} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0112 0v5l1.5 2h-15L6 16zM10 20a2 2 0 004 0" /></svg>
 );
+export const IconFinger = ({ size = 20 }: P) => (
+  <svg {...base(size)} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 9.5a7 7 0 0113 1.5c.3 2 .3 4-.1 6M5 13.5c.1 1.600-.1 3-.6 4.300M12 11c.2 3.500-.2 6.700-1.500 9.500M8.500 12.500a3.500 3.500 0 017-.5c.2 3 0 5.700-.8 8.300M8.400 16c-.2 1.300-.5 2.500-1 3.700" /></svg>
+);
 export const IconClose = ({ size = 24 }: P) => (
   <svg {...base(size)} stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
 );

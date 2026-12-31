@@ -13,14 +13,6 @@ if ('serviceWorker' in navigator && !demo && location.protocol === 'https:') {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
-(async () => {
-  if (demo) {
-    render(<App api={new DemoApi()} />, root);
-  } else if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-    render(<NotConfigured />, root);
-  } else {
-    const api = new SupabaseApi(SUPABASE_URL, SUPABASE_ANON_KEY);
-    await api.init();
-    render(<App api={api} />, root);
-  }
-})();
+if (demo) render(<App api={new DemoApi()} />, root);
+else if (!SUPABASE_URL || !SUPABASE_ANON_KEY) render(<NotConfigured />, root);
+else render(<App api={new SupabaseApi(SUPABASE_URL, SUPABASE_ANON_KEY)} />, root);

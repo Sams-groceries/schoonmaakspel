@@ -104,6 +104,9 @@ export interface Snapshot {
 export interface Api {
   readonly demo: boolean;
   userId(): string | null;
+  // 'offline' = we konden het niet navragen; de inlog op dit toestel blijft dan gewoon staan.
+  checkLogin(): Promise<'in' | 'out' | 'offline'>;
+  reachable(): Promise<boolean>; // antwoordt de server?
   onAuthChange(cb: () => void): void;
   signIn(email: string, password: string): Promise<void>;
   signUp(email: string, password: string): Promise<void>;
@@ -119,9 +122,27 @@ export interface Api {
   monthLog(month: string): Promise<LogRow[]>; // month = YYYY-MM-01
   subscribe(cb: () => void): () => void;
   push: PushApi;
+  account: AccountApi;
   rotateWidgetKey(): Promise<void>;
   widgetBase(): string | null;
   switchUser?(): void; // alleen demo
+}
+
+export interface Passkey {
+  id: string;
+  name: string;
+  created_at: string;
+}
+
+// Inloggen met vingerafdruk of gezichtsscan (passkey), en je eigen wachtwoord.
+export interface AccountApi {
+  passkeySupported(): boolean;
+  passkeySignIn(): Promise<void>;
+  passkeyAdd(): Promise<void>;
+  passkeys(): Promise<Passkey[]>;
+  passkeyRemove(id: string): Promise<void>;
+  email(): Promise<string>;
+  setPassword(password: string): Promise<void>;
 }
 
 export interface PushApi {

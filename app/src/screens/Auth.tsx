@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import type { Api } from '../types';
 import { errMsg } from '../ctx';
+import { IconFinger } from '../icons';
 
 function Brand({ sub }: { sub: string }) {
   return (
@@ -27,14 +28,35 @@ export function Auth({ api }: { api: Api }) {
   return (
     <form class="center" onSubmit={(e) => { e.preventDefault(); go(() => api.signIn(email, pw)); }}>
       <Brand sub="Wie houdt het huis deze maand het schoonst?" />
-      <label class="field"><span>E-mail</span><input class="input" type="email" autoComplete="email" value={email} onInput={(e) => setEmail(e.currentTarget.value)} required /></label>
-      <label class="field"><span>Wachtwoord</span><input class="input" type="password" autoComplete="current-password" value={pw} onInput={(e) => setPw(e.currentTarget.value)} required minLength={6} /></label>
+      {api.account.passkeySupported() && (
+        <button class="btn" type="button" disabled={busy} onClick={() => go(() => api.account.passkeySignIn())}><IconFinger />Vingerafdruk of Face ID</button>
+      )}
+      <label class="field"><span>E-mail</span><input class="input" type="email" name="email" autoComplete="username" value={email} onInput={(e) => setEmail(e.currentTarget.value)} required /></label>
+      <label class="field"><span>Wachtwoord</span><input class="input" type="password" name="password" autoComplete="current-password" value={pw} onInput={(e) => setPw(e.currentTarget.value)} required minLength={6} /></label>
       {err && <span class="err-text">{err}</span>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <button class="btn" type="submit" disabled={busy}>Inloggen</button>
-        <button class="btn ghost" type="button" disabled={busy || !email || pw.length < 6} onClick={() => go(() => api.signUp(email, pw))}>Account maken</button>
+        <button class={api.account.passkeySupported() ? 'btn ghost' : 'btn'} type="submit" disabled={busy}>Inloggen met wachtwoord</button>
+        <button class="btn text" type="button" disabled={busy || !email || pw.length < 6} onClick={() => go(() => api.signUp(email, pw))}>Account maken</button>
       </div>
+      <p class="muted small" style={{ lineHeight: 1.45 }}>Wachtwoord kwijt? Gebruik je vingerafdruk of Face ID. Of stel een nieuw wachtwoord in op een toestel waar je nog bent ingelogd, bij Regels → Inloggen.</p>
     </form>
+  );
+}
+
+export function Offline({ onRetry }: { onRetry: () => Promise<boolean> }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const retry = async () => {
+    setErr(''); setBusy(true);
+    if (!(await onRetry())) setErr('Nog geen verbinding');
+    setBusy(false);
+  };
+  return (
+    <div class="center">
+      <Brand sub="Geen verbinding. Je bent niet uitgelogd: zodra er weer internet is, gaat de app vanzelf verder." />
+      {err && <span class="err-text" role="status">{err}</span>}
+      <button class="btn" disabled={busy} onClick={retry}>{busy ? 'Even kijken…' : 'Opnieuw proberen'}</button>
+    </div>
   );
 }
 

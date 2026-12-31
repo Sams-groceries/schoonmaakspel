@@ -5,6 +5,7 @@ import { clock, nlNum } from '../format';
 import { IconBell } from '../icons';
 import { Sheet } from './TaskSheet';
 import { WidgetCard } from './WidgetCard';
+import { LoginCard } from './LoginCard';
 
 const kindLabel = (t: BoardTask) => t.kind === 'interval' ? `${t.never_lock ? 'nooit op slot · ' : ''}piek ${t.peak_days} d` : t.kind === 'per_unit' ? `per ${t.unit_label ?? 'keer'}` : t.requires_task_id ? 'na draaien' : 'los';
 
@@ -255,6 +256,7 @@ export function Rules({ ctx }: { ctx: Ctx }) {
 
       <Logbook ctx={ctx} />
       <PushCard ctx={ctx} />
+      <LoginCard ctx={ctx} />
       <WidgetCard ctx={ctx} />
 
       <section class="section" style={{ paddingBottom: 12 }}>
@@ -265,7 +267,6 @@ export function Rules({ ctx }: { ctx: Ctx }) {
           </span>
           {snap.members.length < 2 && <span style={{ fontSize: 15 }}>Code voor de ander: <b class="num" style={{ fontSize: 22, letterSpacing: '0.08em' }}>{h.join_code}</b></span>}
           {api.demo && api.switchUser && <button class="btn ghost" onClick={() => { api.switchUser!(); }}>Demo: speel als {other?.display_name}</button>}
-          {!api.demo && <button class="btn text" onClick={() => api.signOut()}>Uitloggen</button>}
         </div>
       </section>
 

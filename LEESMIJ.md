@@ -28,6 +28,16 @@ Sam vs Isabel: taken afvinken, punten scoren, maandelijks een winnaar.
    Daarna: Regels → Meldingen aanzetten, en eventueel Regels → Widget.
 5. Als jullie allebei een account hebben (bij ons gedaan op 30 december 2026): zet in Supabase bij Authentication de optie
    **Allow new users to sign up** uit, zodat niemand anders een account kan maken.
+6. Vingerafdruk / Face ID: Authentication → Passkeys → aan, met Relying Party ID `sams-groceries.github.io` en origin
+   `https://sams-groceries.github.io` (aangezet op 31 december 2026). Verander het ID niet: dan werken bestaande vingerafdrukken niet meer.
+
+## Inloggen
+
+- Je blijft ingelogd. Zonder verbinding zegt de app "Geen verbinding" en gaat hij vanzelf verder; het inlogscherm komt alleen als je echt uitgelogd bent.
+- Regels → Inloggen: vingerafdruk of Face ID aanzetten (passkey), wachtwoord wijzigen, uitloggen op dit toestel.
+- Passkeys zijn bij Supabase nog experimenteel, dus het wachtwoord blijft altijd werken.
+- Helemaal buitengesloten? Zet in de SQL Editor een nieuw wachtwoord:
+  `update auth.users set encrypted_password = extensions.crypt('NIEUW', extensions.gen_salt('bf')) where email = '...' returning email;`
 
 ## Spelregels in het kort
 
